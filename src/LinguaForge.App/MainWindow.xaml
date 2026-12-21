@@ -1,0 +1,316 @@
+<Window x:Class="LinguaForge.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="灵译 LinguaForge — 游戏汉化工作台"
+        Width="1220" Height="850" MinWidth="1040" MinHeight="700"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource PageBrush}"
+        FontFamily="Microsoft YaHei UI"
+        Loaded="Window_Loaded" Closed="Window_Closed">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="#FF0B2531" Padding="24,16">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <TextBlock x:Name="BridgeStatusText" Foreground="#FFE6FFFA" FontSize="13" HorizontalAlignment="Right" Text="桥接：尚未启动"/>
+                    <TextBlock x:Name="DataDirText" Foreground="#FF9FB7C4" FontSize="11" Margin="0,4,0,0" HorizontalAlignment="Right" Text="本地数据目录"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="灵译" Foreground="White" FontSize="28" FontWeight="Bold"/>
+                    <TextBlock Text="  LinguaForge" Foreground="#FF99F6E4" FontSize="20" VerticalAlignment="Bottom" Margin="2,0,0,3"/>
+                    <TextBlock Text="   ·  Unity 游戏汉化工作台" Foreground="#FFB8CAD2" FontSize="14" VerticalAlignment="Center" Margin="10,10,0,0"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <TabControl Grid.Row="1" x:Name="MainTabs" Margin="16,12,16,8" Background="Transparent" BorderThickness="0">
+            <TabItem Header="概览">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="20">
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="基础工作台已就绪"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="14" Margin="0,0,0,14"
+                                   Text="灵译把 Unity 运行时文本替换、翻译记忆与术语表、可选模型提供方和 OCR 实时翻译拆成可独立验证的模块。下面显示当前环境状态与建议的起步顺序。"/>
+                        <UniformGrid Columns="3" Margin="0,0,0,16">
+                            <Border Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,10,0">
+                                <StackPanel>
+                                    <TextBlock Text="本地翻译桥" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                                    <TextBlock x:Name="OverviewBridgeText" FontSize="21" FontWeight="SemiBold" Margin="0,6,0,4" Text="未启动"/>
+                                    <TextBlock Text="只监听本机 127.0.0.1，供 XUnity 调用。" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,10,0">
+                                <StackPanel>
+                                    <TextBlock Text="翻译记忆" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                                    <TextBlock x:Name="OverviewMemoryText" FontSize="21" FontWeight="SemiBold" Margin="0,6,0,4" Text="0 条"/>
+                                    <TextBlock Text="命中缓存后不重复调用模型，可人工编辑。" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="16">
+                                <StackPanel>
+                                    <TextBlock Text="当前翻译途径" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
+                                    <TextBlock x:Name="OverviewProviderText" FontSize="18" FontWeight="SemiBold" Margin="0,6,0,4" Text="未配置" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="OverviewDirectionText" Text="ja → zh-CN" Foreground="{StaticResource MutedBrush}"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+                        <Border Background="#FFF0FDFA" BorderBrush="#FF99F6E4" BorderThickness="1" CornerRadius="8" Padding="16">
+                            <StackPanel>
+                                <TextBlock Text="建议起步顺序" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,6"/>
+                                <TextBlock Text="1. 在「翻译途径」选择本地 Qwen（或填写远程 OpenAI 兼容 API），点击「测试当前途径」确认能译。" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                <TextBlock Text="2. 在「Unity 注入」选择游戏副本目录并分析；安装器会先备份再写入开源运行库。" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                                <TextBlock Text="3. 游戏产生译文后，在「翻译记忆」与「术语表」中修订和固化译法。" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Margin="0,16,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12"
+                                   Text="安全提示：仅对你有权修改且允许 Mod 的 Unity 游戏（建议先复制游戏副本）使用注入；在线竞技游戏或带反作弊的游戏可能禁止注入。"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="翻译途径">
+                <Grid Margin="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="270"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="14">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top">
+                                <TextBlock Style="{StaticResource SectionTitle}" Text="已保存的途径"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12"
+                                           Text="每个档案是一组提供方配置；当前途径用于 Unity 桥与 OCR。"/>
+                            </StackPanel>
+                            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,12,0,0">
+                                <Button Content="新增途径" Click="ProviderNew_Click"/>
+                                <Button Content="删除所选" Click="ProviderDelete_Click"/>
+                            </StackPanel>
+                            <ListBox x:Name="ProviderList" Margin="0,12,0,0" BorderThickness="0"
+                                     DisplayMemberPath="Name" SelectionChanged="ProviderList_SelectionChanged"
+                                     FontFamily="Microsoft YaHei UI" FontSize="13"/>
+                        </DockPanel>
+                    </Border>
+                    <ScrollViewer Grid.Column="1" Margin="18,0,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <TextBlock x:Name="ActiveProviderText" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Text="当前途径：未选择"/>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="途径名称"/>
+                            <TextBox x:Name="ProviderNameBox"/>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="类型"/>
+                            <ComboBox x:Name="ProviderKindBox">
+                                <ComboBoxItem Content="OpenAI 兼容 API / 本地 AI" Tag="openai"/>
+                                <ComboBoxItem Content="LibreTranslate（本地 / 自托管）" Tag="libre"/>
+                            </ComboBox>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="Base URL"/>
+                            <TextBox x:Name="ProviderBaseUrlBox"/>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="模型名（OpenAI 兼容接口使用）"/>
+                            <TextBox x:Name="ProviderModelBox"/>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="API Key（使用 Windows DPAPI 仅当前用户可解密；本地无鉴权模型留空）"/>
+                            <PasswordBox x:Name="ProviderApiKeyBox"/>
+                            <Grid Margin="0,2,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="160"/>
+                                    <ColumnDefinition Width="160"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="Temperature"/>
+                                    <TextBox x:Name="ProviderTemperatureBox"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="0,0,12,0">
+                                    <TextBlock Style="{StaticResource FieldLabel}" Text="超时（秒）"/>
+                                    <TextBox x:Name="ProviderTimeoutBox"/>
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                                <Button Content="保存修改" Style="{StaticResource PrimaryButton}" Click="ProviderSave_Click"/>
+                                <Button Content="设为当前" Click="ProviderSetActive_Click"/>
+                                <Button Content="测试当前输入" Click="ProviderTest_Click"/>
+                            </StackPanel>
+                            <Border Background="#FFF8FAFC" BorderBrush="#FFE4E7EC" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,14,0,0">
+                                <TextBlock x:Name="ProviderStatusText" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"
+                                           Text="本地模型示例：Base URL 为 http://127.0.0.1:8080/v1，模型名与已启动的服务一致（如 qwen4-35b-a3b-ud-iq4_xs）。模型服务需另行启动。"/>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="翻译记忆">
+                <Grid Margin="16">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Style="{StaticResource SectionTitle}" Text="翻译记忆"/>
+                    <DockPanel Grid.Row="1" Margin="0,0,0,10">
+                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                            <TextBlock Text="搜索" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource MutedBrush}"/>
+                            <TextBox x:Name="MemorySearchBox" Width="300" TextChanged="MemorySearchBox_TextChanged"/>
+                        </StackPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="清除全部自动译文" Click="MemoryClearAuto_Click"/>
+                            <Button Content="刷新" Click="MemoryRefresh_Click"/>
+                        </StackPanel>
+                        <TextBlock x:Name="MemorySummaryText" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{StaticResource MutedBrush}"/>
+                    </DockPanel>
+                    <DataGrid Grid.Row="2" x:Name="MemoryGrid" SelectionChanged="MemoryGrid_SelectionChanged">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="来源" Binding="{Binding Origin}" Width="58"/>
+                            <DataGridTextColumn Header="项目" Binding="{Binding ProjectId}" Width="112"/>
+                            <DataGridTextColumn Header="方向" Binding="{Binding Direction}" Width="92"/>
+                            <DataGridTextColumn Header="原文" Binding="{Binding Source}" Width="2*"/>
+                            <DataGridTextColumn Header="译文" Binding="{Binding Translation}" Width="2*"/>
+                            <DataGridTextColumn Header="提供方" Binding="{Binding Provider}" Width="110"/>
+                            <DataGridTextColumn Header="更新时间" Binding="{Binding UpdatedAt}" Width="142"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <Border Grid.Row="3" Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,10,0,0">
+                        <StackPanel>
+                            <TextBlock x:Name="MemorySourceText" Foreground="{StaticResource MutedBrush}" Text="选择上方一条记忆后，可在此改写为人工译文。" TextTrimming="CharacterEllipsis"/>
+                            <TextBox x:Name="TranslationEditBox" Margin="0,8,0,0" Height="64" AcceptsReturn="True" TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <Button Content="保存为人工译文" Style="{StaticResource PrimaryButton}" Click="MemorySaveManual_Click"/>
+                                <Button Content="删除所选" Click="MemoryDelete_Click"/>
+                                <TextBlock x:Name="MemoryEditHint" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Text="人工译文不会被自动翻译覆盖。"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="术语表">
+                <Grid Margin="16">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="术语表"/>
+                        <TextBlock Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                                   Text="送译前将启用词条替换为占位符，返回后还原为指定译名。修改术语会清除自动翻译记忆以应用新译法，人工译文不受影响。"/>
+                    </StackPanel>
+                    <DataGrid Grid.Row="1" x:Name="GlossaryGrid" SelectionChanged="GlossaryGrid_SelectionChanged">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="状态" Binding="{Binding State}" Width="70"/>
+                            <DataGridTextColumn Header="原文术语" Binding="{Binding Source}" Width="3*"/>
+                            <DataGridTextColumn Header="指定译名" Binding="{Binding Target}" Width="3*"/>
+                            <DataGridTextColumn Header="备注" Binding="{Binding Note}" Width="3*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <Border Grid.Row="2" Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,10,0,0">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="28"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Foreground="{StaticResource MutedBrush}" Text="原文术语"/>
+                                    <TextBox x:Name="GlossarySourceBox" Margin="0,4,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Foreground="{StaticResource MutedBrush}" Text="指定译名"/>
+                                    <TextBox x:Name="GlossaryTargetBox" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Foreground="{StaticResource MutedBrush}" Text="备注（可选）" Margin="0,8,0,4"/>
+                            <TextBox x:Name="GlossaryNoteBox"/>
+                            <StackPanel Orientation="Horizontal">
+                                <CheckBox x:Name="GlossaryEnabledBox" Content="启用" IsChecked="True"/>
+                                <CheckBox x:Name="GlossaryCaseBox" Content="区分大小写" IsChecked="True"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <Button Content="新增术语" Style="{StaticResource PrimaryButton}" Click="GlossaryAdd_Click"/>
+                                <Button Content="更新所选" Click="GlossaryUpdate_Click"/>
+                                <Button Content="删除所选" Click="GlossaryDelete_Click"/>
+                                <TextBlock x:Name="GlossaryStatusText" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Unity 注入">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="16" MaxWidth="1040" HorizontalAlignment="Left">
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="Unity 注入与运行库配置"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"
+                                   Text="选择 Unity 游戏目录（建议选择游戏副本）。工具会识别 Mono/IL2CPP 与位数，备份将被覆盖的文件，再部署运行库并生成 XUnity 到本机桥的配置。此流程不会修改原始安装，除非你主动选择了它。"/>
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="GamePathBox" Grid.Column="0"/>
+                            <Button Grid.Column="1" Content="选择目录…" Margin="8,0,0,0" Click="UnityBrowse_Click"/>
+                            <Button Grid.Column="2" Content="分析" Click="UnityAnalyze_Click" Margin="8,0,0,0"/>
+                        </Grid>
+                        <Border Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,10,0,0">
+                            <TextBlock x:Name="UnityInfoText" TextWrapping="Wrap" Text="尚未分析。请选择包含 UnityPlayer.dll 的目录。"/>
+                        </Border>
+                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                            <StackPanel Margin="0,0,18,0">
+                                <TextBlock Foreground="{StaticResource MutedBrush}" Text="源语言代码"/>
+                                <TextBox x:Name="UnitySourceLangBox" Width="120"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Foreground="{StaticResource MutedBrush}" Text="目标语言代码"/>
+                                <TextBox x:Name="UnityTargetLangBox" Width="140"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <CheckBox x:Name="AllowOverwriteBox" Content="允许覆盖已有加载器（会先备份被覆盖的原文件）"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button Content="安装 / 更新注入" Style="{StaticResource PrimaryButton}" Click="UnityInstall_Click"/>
+                            <Button Content="卸载并恢复" Click="UnityUninstall_Click"/>
+                            <Button Content="打开备份目录" Click="UnityOpenBackups_Click"/>
+                        </StackPanel>
+                        <Border Background="#FFF8FAFC" BorderBrush="#FFE4E7EC" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,12,0,0">
+                            <TextBlock x:Name="UnityLogText" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"
+                                       Text="日志会显示在这里。需要 Unity 运行时包位于程序目录 runtimes\Unity\&lt;包名&gt;（Mono-x64、Mono-x86、IL2CPP-x64、IL2CPP-x86）。"/>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="OCR 实时翻译">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="16" MaxWidth="1050" HorizontalAlignment="Left">
+                        <TextBlock Style="{StaticResource SectionTitle}" Text="OCR 实时翻译"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,12"
+                                   Text="OCR 使用 Windows 内置离线识别引擎。先选目标游戏窗口，再框选一块区域；当区域内画面变化并稳定后自动识别原文，译文显示在选区旁的置顶浮层中，选区跟随窗口移动。请使用窗口化或无边框模式，独占全屏通常无法显示透明浮层。"/>
+                        <TextBlock x:Name="OcrAvailabilityText" TextWrapping="Wrap" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,8" Text="正在检查 Windows OCR 语言…"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="OcrWindowCombo" DisplayMemberPath="Display" MinWidth="380"/>
+                            <Button Grid.Column="1" Content="刷新窗口列表" Margin="8,0,0,0" Click="OcrRefreshWindows_Click"/>
+                            <Button Grid.Column="2" Content="框选并开始" Style="{StaticResource PrimaryButton}" Click="OcrSelectAndStart_Click"/>
+                        </Grid>
+                        <TextBlock x:Name="OcrStatusText" Margin="0,12,0,0" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Text="尚未开始 OCR。"/>
+                        <TextBlock x:Name="OcrResultPreview" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="15" Text=""/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+
+        <Border Grid.Row="2" Background="#FFE9EEF2" BorderThickness="0,1,0,0" BorderBrush="#FFD0D5DD" Padding="16,8">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="刷新状态" Click="RefreshStatus_Click"/>
+                <TextBlock x:Name="FooterStatusText" VerticalAlignment="Center" Text="正在初始化…" Foreground="{StaticResource MutedBrush}"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

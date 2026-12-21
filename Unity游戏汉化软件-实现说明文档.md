@@ -98,7 +98,7 @@ LinguaForge/
   docs/                            本文档、可行性文档、隐私与许可说明
 ```
 
-建议把业务逻辑放 `.Core`，WPF 只做展示与命令，这样 OCR/Unity 安装和翻译服务可以在无界面测试中验证。工作区中已有的 `LinguaForge` 目录只是本轮早些时候的未完成草稿，未构建、未测试，**不应作为交付软件；本文件也没有把草稿状态写成已验证事实**。
+建议把业务逻辑放 `.Core`，WPF 只做展示与命令，这样 OCR/Unity 安装和翻译服务可以在无界面测试中验证。本仓库现已按这个方向落地 **基础架构 v0.1**：`src/LinguaForge.Core`、`src/LinguaForge.App`、`tests/LinguaForge.Tests` 可还原、可构建、可启动；本文件仍作为设计与验收基线，实际进度与已知限制见根目录 `README.md`。
 
 ## 4. Unity 检测、安装与卸载
 

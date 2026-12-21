@@ -19,7 +19,7 @@ logs/
 backups/
 
 # Local Unity payloads / downloaded archives are not source files
-runtimes/Unity/
+**/runtimes/Unity/
 *.zip
 *.7z
 
