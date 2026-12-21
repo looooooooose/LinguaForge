@@ -7,6 +7,8 @@ public sealed class OcrLogicTests
     {
         Assert.Equal("こんにちは世界\nHello world", OcrService.Normalize(" こんにちは 世界 \r\n Hello  world "));
         Assert.Equal("一行\n二行", OcrService.Normalize("一行\n二行"));
+        Assert.Equal("こんにちは、世界!セーブ、してください。", OcrService.Normalize("こんにちは 、 世界 ! セーブ 、 してください 。"));
+        Assert.Equal("（例）「テスト」", OcrService.Normalize("（ 例 ） 「 テスト 」"));
         Assert.Equal("", OcrService.Normalize("  \n "));
     }
 

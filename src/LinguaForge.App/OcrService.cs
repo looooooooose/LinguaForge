@@ -60,6 +60,9 @@ public static class OcrService
         if (string.IsNullOrWhiteSpace(text)) return "";
         string unified = text.Replace("\r\n", "\n").Replace('\r', '\n');
         unified = Regex.Replace(unified, @"[ \t]+", " ");
+        // OCR often inserts spaces around CJK punctuation; attach it before collapsing inter-character spaces.
+        unified = Regex.Replace(unified, @"[ \t]+(?=[、。，．！？：；!?;:）］｝」』】〕〉》])", "");
+        unified = Regex.Replace(unified, @"(?<=[、。，．！？：；!?（［｛「『【〔〈《(）］｝」』】〕〉》])[ \t]+", "");
         unified = Regex.Replace(unified, @"(?<=[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f])[ \t]+(?=[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f])", "");
         return string.Join("\n", unified.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0));
     }

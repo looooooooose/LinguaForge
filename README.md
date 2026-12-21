@@ -70,6 +70,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version 0.2.
 - **模拟提供方**：`/api/xunity/.../v1/...` 的真实 GET 请求得到 200 纯文本，中文回填游戏；14 条 UI 文本写入 SQLite 和 XUnity 自动缓存。
 - **真实本地模型**：Strata Qwen4 35B IQ4_XS 服务加载；切换游戏临时 locale=ja 后实际得到 `設定→设置`、`はじめから→从头开始`、`終了→结束`、`Discordに来てね！→快来Discord吧！`、`クレジット→制作人员`。初始提示词把 `ロード` 误译为「领主」，已补充游戏菜单歧义指令并用真实模型复测得到「读取 / 设置 / 从头开始 / 退出」。
 - **OCR 实际交互**：通过 UI Automation 选择 OCR 页签/窗口，Win32 鼠标拖选真实屏幕；英文测试窗口 `Hello, world! Please save your game.` 被 Windows OCR(en-US) 识别并真实 Qwen 译为「你好，世界！请保存游戏。」，显示在选区下方气泡并写入 `ocr-live` SQLite。测试窗口文字定时变化后自动重新识别翻译为「早上好！请读取你的存档。」，无重复请求旧文本。验证过窗口移动 +100/+50、最小化隐藏/恢复、底边自动翻转（目标下移后气泡在选区上方）与热键启停。
+- **日语 OCR 调优回归**：清晰日语测试窗 `こんにちは、世界！／セーブしてください。` 初次 ja-JP 识别在标点旁插空格并被模型误译「请注意安全」。已加入日文标点相邻空格归一、提示词补充 `セーブしてください` 的游戏语义；复测 OCR 文本归整为 `こんにちは、世界!セーブ、してください。`，真实 Qwen 输出「你好，世界!请存档。」。
 - **自动化**：`dotnet test -c Release` 34/34 通过；`dotnet build -c Release` 0 警告 0 错误；`fetch-unity-runtime.ps1 -CacheDirectory …` 成功从已核验官方缓存重新组装两套包。新增纯几何测试覆盖底部翻转、候选空间不足时回退、右侧水平夹取、负坐标副屏、2880×1620/150% DPI 缩放。
 - **托盘**：用 Win32 `Shell_NotifyIcon` 实测 `ShowWindow(SW_MINIMIZE)` 后主窗口不可见但进程/桥仍活着，模拟托盘 `WM_LBUTTONDBLCLK` 回调后主窗口恢复且 `/api/health` 仍为 200。
 - **发布脚本**：`scripts/build-release.ps1` 全流程通过（restore 锁模式→Release 构建→34 测试→publish→zip）；发布目录 149 文件/约67.7MB，zip 约26.4MB，包含两套 Mono runtime。实际启动发布版 `LinguaForge.exe` 成功，FileVersion0.2.0，`/api/health` 200。包为 **framework-dependent**，目标机需 .NET9 Desktop Runtime；无签名。
@@ -81,7 +82,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version 0.2.
 - **IL2CPP**：官方 BepInEx 6 需要按 Unity 版本/后端选用 nightly/bleeding-edge interop 包；目前只验证 Mono，两套 IL2CPP runtime pack 尚未固定和实测。
 - **WGC/GPU 截屏**：仍用 GDI BitBlt；独占全屏、受保护窗口、某些硬件叠层可能截不到或被遮挡。Windows Graphics Capture 与 True GPU overlay 尚未实现。
 - **多显示器混合 DPI、Windows 10、4K 缩放**：无多屏硬件可实测；按显示器工作区翻转/水平夹取的单屏边界已验证。DPI 缩放处理仍为 PerMonitorV2 基础实现，未做全面矩阵。
-- **日语 OCR 在真实游戏里的完整识别质量** 未做精细验证：曾用 ja-JP 对英文区域识别得到噪声（随后切 en-US 成功）；建议为每款游戏选对 OCR 语言并实测。
+- **日语 OCR** 已用清晰印刷体测试窗口验证（见上）；真实游戏里的字体、竖排、低对比度、复杂背景仍未全面评估，选错 OCR 语言仍会产生噪声，需要按游戏调参。
 - 代码签名、MSI 安装器、自包含运行时和自动发布流水线未做；目前已能通过 `build-release.ps1` 产出未签名框架依赖便携 zip。
 - 模型输出质量依赖模型与提示词：短菜单已有歧义词约束和人工译文兜底，其他语境仍需人工校对。
 
