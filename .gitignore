@@ -1,0 +1,28 @@
+# Build output
+bin/
+obj/
+artifacts/
+publish/
+TestResults/
+*.user
+*.suo
+.vs/
+
+# Runtime data, logs and local secrets must never enter the repository
+.env
+App_Data/
+*.db
+*.db-wal
+*.db-shm
+*.log
+logs/
+backups/
+
+# Local Unity payloads / downloaded archives are not source files
+runtimes/Unity/
+*.zip
+*.7z
+
+# OS noise
+Thumbs.db
+desktop.ini
