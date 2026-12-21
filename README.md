@@ -15,6 +15,7 @@ Windows 上的 Unity 游戏汉化工作台。当前为**基础架构 v0.2**：�
 - **OCR 页签**：支持 OCR 语言（`en-US`、`ja`、`zh-Hans-CN`）、源/目标语言、浮层字号、轮询间隔、变化阈值等设置；测试连接和热键状态可见。
 - **实时 OCR**：全屏选择层拖选；选区相对窗口固定偏移并跟随移动/缩放；最小化目标时隐藏并暂停，恢复后重新显示；亮度指纹差分去抖，稳定后 Windows OCR，文本未变不重复翻译；透明置顶、可穿透边框与译文气泡；靠近底部时自动翻到选区上方，短选区右侧气泡做工作区水平夹取。
 - **全局热键**：`Ctrl+Alt+O`。注册成功后，目标游戏在前台时按下可直接打开框选；OCR 运行中再按一次停止并恢复主窗口。
+- **系统托盘常驻**：主窗口最小化时隐藏到系统托盘（进程和翻译桥继续运行）；双击或右键托盘图标恢复；退出主窗口时移除托盘图标。OCR 框选的自动最小化同样走托盘，可用热键恢复。
 - **可复现环境**：`global.json` 锁 SDK 9.0.203、三个 `packages.lock.json`、`scripts/unity-runtime.lock.json` 固定四个官方 runtime 资产 SHA-256；脚本下载失败时可尝试 MirrorPrefix（默认 `https://gh-proxy.org/`），任何来源都先按官方摘要校验。
 
 ## 工程结构
@@ -24,7 +25,7 @@ LinguaForge.sln
 src/LinguaForge.Core/       无 UI 核心（存储、提供方、协调器、桥、安装器、Win32）
 src/LinguaForge.App/        WPF、OCR 截屏/浮层/选择层/控制器
 src/LinguaForge.App/runtimes/README.md
-tests/LinguaForge.Tests/    xUnit（31 个）
+tests/LinguaForge.Tests/    xUnit（34 个）
 scripts/fetch-unity-runtime.ps1 + unity-runtime.lock.json
 third_party/UnityRuntime/   官方 MIT 许可文本
 Unity游戏汉化软件-可行性文档.md / 实现说明文档.md
@@ -66,7 +67,8 @@ dotnet run --project src/LinguaForge.App -c Debug -- --data-dir .\App_Data
 - **模拟提供方**：`/api/xunity/.../v1/...` 的真实 GET 请求得到 200 纯文本，中文回填游戏；14 条 UI 文本写入 SQLite 和 XUnity 自动缓存。
 - **真实本地模型**：Strata Qwen4 35B IQ4_XS 服务加载；切换游戏临时 locale=ja 后实际得到 `設定→设置`、`はじめから→从头开始`、`終了→结束`、`Discordに来てね！→快来Discord吧！`、`クレジット→制作人员`。初始提示词把 `ロード` 误译为「领主」，已补充游戏菜单歧义指令并用真实模型复测得到「读取 / 设置 / 从头开始 / 退出」。
 - **OCR 实际交互**：通过 UI Automation 选择 OCR 页签/窗口，Win32 鼠标拖选真实屏幕；英文测试窗口 `Hello, world! Please save your game.` 被 Windows OCR(en-US) 识别并真实 Qwen 译为「你好，世界！请保存游戏。」，显示在选区下方气泡并写入 `ocr-live` SQLite。测试窗口文字定时变化后自动重新识别翻译为「早上好！请读取你的存档。」，无重复请求旧文本。验证过窗口移动 +100/+50、最小化隐藏/恢复、底边自动翻转（目标下移后气泡在选区上方）与热键启停。
-- **自动化**：`dotnet test -c Release` 31/31 通过；`dotnet build -c Release` 0 警告 0 错误；`fetch-unity-runtime.ps1 -CacheDirectory …` 成功从已核验官方缓存重新组装两套包。
+- **自动化**：`dotnet test -c Release` 34/34 通过；`dotnet build -c Release` 0 警告 0 错误；`fetch-unity-runtime.ps1 -CacheDirectory …` 成功从已核验官方缓存重新组装两套包。新增纯几何测试覆盖底部翻转、候选空间不足时回退、右侧水平夹取、负坐标副屏、2880×1620/150% DPI 缩放。
+- **托盘**：用 Win32 `Shell_NotifyIcon` 实测 `ShowWindow(SW_MINIMIZE)` 后主窗口不可见但进程/桥仍活着，模拟托盘 `WM_LBUTTONDBLCLK` 回调后主窗口恢复且 `/api/health` 仍为 200。
 
 验证截图与日志由本轮交付另附在工作区（不在 Git 仓库内；截图含本机桌面，不应提交）。
 
@@ -74,7 +76,6 @@ dotnet run --project src/LinguaForge.App -c Debug -- --data-dir .\App_Data
 
 - **IL2CPP**：官方 BepInEx 6 需要按 Unity 版本/后端选用 nightly/bleeding-edge interop 包；目前只验证 Mono，两套 IL2CPP runtime pack 尚未固定和实测。
 - **WGC/GPU 截屏**：仍用 GDI BitBlt；独占全屏、受保护窗口、某些硬件叠层可能截不到或被遮挡。Windows Graphics Capture 与 True GPU overlay 尚未实现。
-- **托盘常驻** 尚未实现（当前最小化到任务栏）。
 - **多显示器混合 DPI、Windows 10、4K 缩放**：无多屏硬件可实测；按显示器工作区翻转/水平夹取的单屏边界已验证。DPI 缩放处理仍为 PerMonitorV2 基础实现，未做全面矩阵。
 - **日语 OCR 在真实游戏里的完整识别质量** 未做精细验证：曾用 ja-JP 对英文区域识别得到噪声（随后切 en-US 成功）；建议为每款游戏选对 OCR 语言并实测。
 - 代码签名、安装包/MSI、自动发布流水线未做；本地 Git 可正常提交。

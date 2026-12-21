@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -23,6 +24,8 @@ public partial class MainWindow : Window
     private const int OcrHotkeyId = 0x4F43;
     private HwndSource? _hwndSource;
     private bool _hotkeyRegistered;
+    private NativeMethods.NOTIFYICONDATA _trayData;
+    private bool _trayIconAdded;
 
     public MainWindow(AppServices services)
     {
@@ -30,6 +33,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _statusTimer.Tick += (_, _) => UpdateRuntimeStatus();
+        StateChanged += MainWindow_StateChanged;
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -41,6 +45,19 @@ public partial class MainWindow : Window
         uint key = (uint)KeyInterop.VirtualKeyFromKey(Key.O);
         _hotkeyRegistered = NativeMethods.RegisterHotKey(_hwndSource.Handle, OcrHotkeyId,
             NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT, key);
+        _trayData = new NativeMethods.NOTIFYICONDATA
+        {
+            cbSize = (uint)Marshal.SizeOf<NativeMethods.NOTIFYICONDATA>(),
+            hWnd = _hwndSource.Handle,
+            uID = 1,
+            uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP,
+            uCallbackMessage = NativeMethods.TrayCallbackMessage,
+            hIcon = NativeMethods.LoadIconW(IntPtr.Zero, new IntPtr(32512)),
+            szTip = "灵译 LinguaForge · OCR 热键 Ctrl+Alt+O（双击恢复窗口）",
+            szInfo = "",
+            szInfoTitle = ""
+        };
+        _trayIconAdded = NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_ADD, ref _trayData);
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -50,7 +67,34 @@ public partial class MainWindow : Window
             handled = true;
             Dispatcher.BeginInvoke(new Action(async () => await ToggleOcrFromHotkeyAsync()));
         }
+        else if (msg == (int)NativeMethods.TrayCallbackMessage && _trayIconAdded)
+        {
+            int notification = (int)(lParam.ToInt64() & 0xFFFF);
+            if (notification == NativeMethods.WM_LBUTTONDBLCLK || notification == NativeMethods.WM_RBUTTONUP)
+            {
+                handled = true;
+                Dispatcher.BeginInvoke(new Action(RestoreMainWindowFromTray));
+            }
+        }
         return IntPtr.Zero;
+    }
+
+    private void MainWindow_StateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState == WindowState.Minimized && _trayIconAdded && IsVisible)
+        {
+            ShowInTaskbar = false;
+            Hide();
+            FooterStatusText.Text = "已最小化到系统托盘：双击托盘图标（或右键）恢复；Ctrl+Alt+O 始终可用。";
+        }
+    }
+
+    private void RestoreMainWindowFromTray()
+    {
+        ShowInTaskbar = true;
+        if (!IsVisible) Show();
+        WindowState = WindowState.Normal;
+        Activate();
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -93,6 +137,12 @@ public partial class MainWindow : Window
         if (_hwndSource != null)
         {
             if (_hotkeyRegistered) NativeMethods.UnregisterHotKey(_hwndSource.Handle, OcrHotkeyId);
+            if (_trayIconAdded)
+            {
+                var data = _trayData;
+                NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_DELETE, ref data);
+                _trayIconAdded = false;
+            }
             _hwndSource.RemoveHook(WndProc);
             _hwndSource = null;
         }
@@ -642,9 +692,7 @@ public partial class MainWindow : Window
         if (_ocrController is { IsRunning: true })
         {
             _ocrController.Stop();
-            if (!IsVisible) Show();
-            WindowState = WindowState.Normal;
-            Activate();
+            RestoreMainWindowFromTray();
             OcrStatusText.Text = "OCR 已停止（热键 Ctrl+Alt+O）。";
             return;
         }
@@ -684,14 +732,12 @@ public partial class MainWindow : Window
             }
             else
             {
-                WindowState = WindowState.Normal;
-                Activate();
+                RestoreMainWindowFromTray();
             }
         }
         catch (Exception ex)
         {
-            WindowState = WindowState.Normal;
-            Activate();
+            RestoreMainWindowFromTray();
             OcrStatusText.Text = "OCR 启动失败：" + ex.Message;
             MessageBox.Show("OCR 启动失败：\n" + ex.Message, "灵译 LinguaForge", MessageBoxButton.OK, MessageBoxImage.Error);
         }

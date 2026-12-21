@@ -372,40 +372,22 @@ public sealed class OcrOverlayWindow : Window
         uint dpi = NativeMethods.GetDpiForWindow(hwnd);
         double scale = dpi > 0 ? dpi / 96.0 : 1.0;
         double frameWidthDip = _region.Width / scale;
-        double frameHeightDip = _region.Height / scale;
         _frame.Width = frameWidthDip;
-        _frame.Height = frameHeightDip;
+        _frame.Height = _region.Height / scale;
         _caption.Width = Math.Max(frameWidthDip, 280);
         _caption.Measure(new Size(_caption.Width, double.PositiveInfinity));
         double captionHeightDip = Math.Max(_caption.DesiredSize.Height, fontSizeMinimum());
         const double gapDip = 6;
-        int gapPx = (int)Math.Ceiling(gapDip * scale);
-        int captionHeightPx = (int)Math.Ceiling(captionHeightDip * scale);
-        int windowWidthPx = (int)Math.Ceiling(Math.Max(frameWidthDip, _caption.Width) * scale);
-        int windowHeightPx = _region.Height + gapPx + captionHeightPx;
-        int windowX = _region.X;
-        int windowY = _region.Y;
-        bool captionAbove = false;
         // Keep the bubble on the same monitor/work area: flip above the selection near the bottom edge
         // and shift horizontally when a short selection's minimum-width caption would leave the screen.
-        RectD? workArea = NativeMethods.WorkAreaFor(_region);
-        if (workArea is RectD work)
-        {
-            if (windowY + windowHeightPx > work.Bottom && _region.Y - captionHeightPx - gapPx >= work.Top)
-            {
-                captionAbove = true;
-                windowY = _region.Y - captionHeightPx - gapPx;
-            }
-            if (windowX + windowWidthPx > work.Right) windowX = Math.Max(work.Left, work.Right - windowWidthPx);
-            if (windowX < work.Left) windowX = work.Left;
-        }
-        _root.Width = windowWidthPx / scale;
-        _root.Height = windowHeightPx / scale;
-        Canvas.SetLeft(_frame, (_region.X - windowX) / scale);
-        Canvas.SetTop(_frame, captionAbove ? captionHeightDip + gapDip : 0);
+        var placement = OverlayLayout.Compute(_region, scale, captionHeightDip, gapDip, NativeMethods.WorkAreaFor(_region));
+        _root.Width = placement.RootWidthDip;
+        _root.Height = placement.RootHeightDip;
+        Canvas.SetLeft(_frame, placement.FrameLeftDip);
+        Canvas.SetTop(_frame, placement.FrameTopDip);
         Canvas.SetLeft(_caption, 0);
-        Canvas.SetTop(_caption, captionAbove ? 0 : frameHeightDip + gapDip);
-        NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, windowX, windowY, windowWidthPx, windowHeightPx,
+        Canvas.SetTop(_caption, placement.CaptionTopDip);
+        NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, placement.WindowX, placement.WindowY, placement.WindowWidth, placement.WindowHeight,
             NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
     }
 
