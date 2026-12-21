@@ -46,6 +46,9 @@ powershell -ExecutionPolicy Bypass -File scripts\fetch-unity-runtime.ps1
 
 dotnet test LinguaForge.sln -c Release --no-build --no-restore --verbosity minimal
 dotnet run --project src/LinguaForge.App -c Debug -- --data-dir .\App_Data
+
+# 构建未签名的框架依赖便携包（先跑 restore/build/test/publish，再生成 artifacts\*.zip）
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version 0.2.0
 ```
 
 `scripts/fetch-unity-runtime.ps1` 将运行库放入 `src/LinguaForge.App/runtimes/Unity/{Mono-x64,Mono-x86}`；该目录被 `.gitignore` 忽略，构建时复制到输出目录相应位置。四个压缩包（x64/x86 BepInEx、XUnity.AutoTranslator、ResourceRedirector）已在本机通过官方直连或 `gh-proxy.org` 镜像获取并核对官方 API摘要；网络可能抖动，脚本会重新校验缓存。
@@ -69,6 +72,7 @@ dotnet run --project src/LinguaForge.App -c Debug -- --data-dir .\App_Data
 - **OCR 实际交互**：通过 UI Automation 选择 OCR 页签/窗口，Win32 鼠标拖选真实屏幕；英文测试窗口 `Hello, world! Please save your game.` 被 Windows OCR(en-US) 识别并真实 Qwen 译为「你好，世界！请保存游戏。」，显示在选区下方气泡并写入 `ocr-live` SQLite。测试窗口文字定时变化后自动重新识别翻译为「早上好！请读取你的存档。」，无重复请求旧文本。验证过窗口移动 +100/+50、最小化隐藏/恢复、底边自动翻转（目标下移后气泡在选区上方）与热键启停。
 - **自动化**：`dotnet test -c Release` 34/34 通过；`dotnet build -c Release` 0 警告 0 错误；`fetch-unity-runtime.ps1 -CacheDirectory …` 成功从已核验官方缓存重新组装两套包。新增纯几何测试覆盖底部翻转、候选空间不足时回退、右侧水平夹取、负坐标副屏、2880×1620/150% DPI 缩放。
 - **托盘**：用 Win32 `Shell_NotifyIcon` 实测 `ShowWindow(SW_MINIMIZE)` 后主窗口不可见但进程/桥仍活着，模拟托盘 `WM_LBUTTONDBLCLK` 回调后主窗口恢复且 `/api/health` 仍为 200。
+- **发布脚本**：`scripts/build-release.ps1` 全流程通过（restore 锁模式→Release 构建→34 测试→publish→zip）；发布目录 149 文件/约67.7MB，zip 约26.4MB，包含两套 Mono runtime。实际启动发布版 `LinguaForge.exe` 成功，FileVersion0.2.0，`/api/health` 200。包为 **framework-dependent**，目标机需 .NET9 Desktop Runtime；无签名。
 
 验证截图与日志由本轮交付另附在工作区（不在 Git 仓库内；截图含本机桌面，不应提交）。
 
@@ -78,7 +82,7 @@ dotnet run --project src/LinguaForge.App -c Debug -- --data-dir .\App_Data
 - **WGC/GPU 截屏**：仍用 GDI BitBlt；独占全屏、受保护窗口、某些硬件叠层可能截不到或被遮挡。Windows Graphics Capture 与 True GPU overlay 尚未实现。
 - **多显示器混合 DPI、Windows 10、4K 缩放**：无多屏硬件可实测；按显示器工作区翻转/水平夹取的单屏边界已验证。DPI 缩放处理仍为 PerMonitorV2 基础实现，未做全面矩阵。
 - **日语 OCR 在真实游戏里的完整识别质量** 未做精细验证：曾用 ja-JP 对英文区域识别得到噪声（随后切 en-US 成功）；建议为每款游戏选对 OCR 语言并实测。
-- 代码签名、安装包/MSI、自动发布流水线未做；本地 Git 可正常提交。
+- 代码签名、MSI 安装器、自包含运行时和自动发布流水线未做；目前已能通过 `build-release.ps1` 产出未签名框架依赖便携 zip。
 - 模型输出质量依赖模型与提示词：短菜单已有歧义词约束和人工译文兜底，其他语境仍需人工校对。
 
 ## Git
