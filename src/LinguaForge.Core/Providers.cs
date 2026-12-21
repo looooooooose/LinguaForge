@@ -67,6 +67,7 @@ public class ProviderRouter
     private static string BuildSystemPrompt(string from, string to) =>
         $"You are a professional game localization engine. Translate every string in the input JSON array from {LanguageName(from)} to {LanguageName(to)}. " +
         "Write natural, concise dialogue or UI wording that sounds native to the target-language version of the game. " +
+        "For short Japanese game-menu labels use their standard UI meanings: ロード/ロードゲーム means Load (not lord), セーブ means Save, 設定 means Settings, 終了 means Exit or Quit. " +
         "Return ONLY a valid JSON array of strings, with exactly the same number of items and the same order as the input. No markdown, no commentary, no object wrapper. " +
         "Preserve numbering, line breaks, punctuation style, rich-text tags and any protected tokens of the form ⟦N⟧ exactly; never translate or remove those tokens.";
 

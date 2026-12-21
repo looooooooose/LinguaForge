@@ -76,14 +76,13 @@ public sealed class GameInstallationTests
         Assert.Equal("new-loader", File.ReadAllText(Path.Combine(game, "winhttp.dll")));
         Assert.Equal("new-plugin", File.ReadAllText(Path.Combine(game, "BepInEx", "plugins", "XUnity", "fake-plugin.dll")));
         string config = File.ReadAllText(Path.Combine(game, "BepInEx", "config", "AutoTranslatorConfig.ini"));
-        Assert.Contains("Endpoint=CustomTranslateV2", config);
-        Assert.Contains($"Url=http://127.0.0.1:17635/api/xunity/{info.ProjectId}/translate", config);
+        Assert.Contains("Endpoint=CustomTranslate", config);
+        Assert.DoesNotContain("CustomTranslateV2", config);
+        Assert.Contains($"[Custom]\nUrl=http://127.0.0.1:17635/api/xunity/{info.ProjectId}/translate/v1/test-token", config.Replace("\r\n", "\n"));
         Assert.Contains("Language=zh-CN", config);
         Assert.Contains("FromLanguage=ja", config);
         Assert.Contains(@"Directory=Translation\{Lang}\Text", config);
-        Assert.Contains("ResponsePath=data.translations", config);
-        Assert.Contains("StaticFields=token=test-token", config);
-        Assert.Contains("MaxBatchSize=8", config);
+        Assert.Contains("EnableShortDelay=True", config);
         Assert.Contains("EnableTextureTranslation=False", config);
         Assert.NotNull(registry.Find(game));
 
@@ -160,9 +159,13 @@ public sealed class GameInstallationTests
         await UnityInstaller.InstallAsync(info, "ja", "zh-CN", 17635, "test-token", dataDir, registry,
             allowExistingLoader: false, runtimeRoot: runtimeRoot);
         Write(Path.Combine(game, "doorstop_config.ini"), "user changed");
+        string configPath = Path.Combine(game, "BepInEx", "config", "AutoTranslatorConfig.ini");
+        Write(configPath, "XUnity rewrote this generated config at runtime");
         string summary = await UnityInstaller.UninstallAsync(game, registry);
         Assert.Contains("保留", summary);
         Assert.Equal("user changed", File.ReadAllText(Path.Combine(game, "doorstop_config.ini")));
+        // The generated config is our wiring even if XUnity rewrote it, so uninstall must not leave it pointing to a dead port.
+        Assert.False(File.Exists(configPath));
         Assert.False(File.Exists(Path.Combine(game, "winhttp.dll")));
         Assert.Null(registry.Find(game));
     }

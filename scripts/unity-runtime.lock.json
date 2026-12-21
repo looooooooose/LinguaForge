@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "description": "Pinned Mono runtime payload inputs for LinguaForge. SHA-256 values are the digests reported by the GitHub releases API for the official assets.",
+  "archives": [
+    {
+      "id": "bepinex-x64",
+      "fileName": "BepInEx_win_x64_5.4.23.6.zip",
+      "url": "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x64_5.4.23.6.zip",
+      "sha256": "6c57a714a892efb4e9e1fef63d608a3391f30ec984031c465404e4ee381a0755",
+      "size": 642076
+    },
+    {
+      "id": "bepinex-x86",
+      "fileName": "BepInEx_win_x86_5.4.23.6.zip",
+      "url": "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_win_x86_5.4.23.6.zip",
+      "sha256": "a4024dafaca5d3784097e34b3c2921415030c0b461e52f30053ed8914be9622d",
+      "size": 641457
+    },
+    {
+      "id": "xunity-autotranslator",
+      "fileName": "XUnity.AutoTranslator-BepInEx-5.6.4.zip",
+      "url": "https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.6.4/XUnity.AutoTranslator-BepInEx-5.6.4.zip",
+      "sha256": "95e242dc842f09ef1fda87c2d3092fcae5e79141c030f32b7a1fb570065865d7",
+      "size": 760364
+    },
+    {
+      "id": "xunity-resourceredirector",
+      "fileName": "XUnity.ResourceRedirector-BepInEx-2.1.0.zip",
+      "url": "https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.6.4/XUnity.ResourceRedirector-BepInEx-2.1.0.zip",
+      "sha256": "578a446919dd8c90f687295b6aa16817032de68c9de48b56549f554341d984d7",
+      "size": 98712
+    }
+  ],
+  "packs": [
+    {
+      "name": "Mono-x64",
+      "archives": [ "bepinex-x64", "xunity-autotranslator", "xunity-resourceredirector" ]
+    },
+    {
+      "name": "Mono-x86",
+      "archives": [ "bepinex-x86", "xunity-autotranslator", "xunity-resourceredirector" ]
+    }
+  ],
+  "licenses": [
+    {
+      "source": "third_party/UnityRuntime/BepInEx-LICENSE-MIT.txt",
+      "destination": "LICENSES/BepInEx-LICENSE-MIT.txt"
+    },
+    {
+      "source": "third_party/UnityRuntime/XUnity.AutoTranslator-LICENSE-MIT.txt",
+      "destination": "LICENSES/XUnity.AutoTranslator-LICENSE-MIT.txt"
+    }
+  ],
+  "notYetPinned": [
+    "IL2CPP-x64 and IL2CPP-x86 require a BepInEx 6 bleeding-edge build matched to the target Unity version; no single universal archive is pinned yet."
+  ]
+}

@@ -91,4 +91,36 @@ public sealed class LocalBridgeTests
         using var doc = JsonDocument.Parse(body);
         return doc.RootElement.GetProperty("data").GetProperty("translations").EnumerateArray().Select(x => x.GetString()!).ToArray();
     }
+
+    [Fact]
+    public async Task XunityV1CustomTranslateGet_ReturnsRawUtf8Text_AndUsesPersistentCache()
+    {
+        using var temp = new TempDir();
+        var settings = new SettingsStore(temp.Path);
+        settings.Value.Port = FreeLoopbackPort();
+        settings.Save();
+        var memory = new TranslationStore(temp.Path);
+        var glossary = new GlossaryStore(temp.Path);
+        var router = new FakeRouter { Handler = (_, _, _, texts) => texts.Select(t => "原始:" + t).ToArray() };
+        var coordinator = new TranslationCoordinator(settings, memory, glossary, router);
+        await using var bridge = new LocalBridge(settings, coordinator);
+        await bridge.StartAsync();
+        using var client = new HttpClient();
+        string baseUrl = $"http://127.0.0.1:{settings.Value.Port}/api/xunity/g7/translate/v1";
+        string escaped = Uri.EscapeDataString("こんにちは 世界");
+        using var wrong = await client.GetAsync($"{baseUrl}/wrong-token?from=ja&to=zh-CN&text={escaped}");
+        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        Assert.Equal(0, router.Calls);
+
+        using var response = await client.GetAsync($"{baseUrl}/{settings.Value.ApiToken}?from=ja&to=zh-CN&text={escaped}");
+        string body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, body);
+        Assert.Equal("原始:こんにちは 世界", body);
+        Assert.Equal("text/plain", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(1, router.Calls);
+
+        using var cached = await client.GetAsync($"{baseUrl}/{settings.Value.ApiToken}?from=ja&to=zh-CN&text={escaped}");
+        Assert.Equal("原始:こんにちは 世界", await cached.Content.ReadAsStringAsync());
+        Assert.Equal(1, router.Calls);
+    }
 }

@@ -2,9 +2,11 @@
 
 - 版本：v0.1（设计基线）
 - 日期：2026-12-20
-- 状态：**文档阶段；本文件不是已构建、已测试软件的验收报告**
+- 状态：设计基线 v0.1；**实现状态、实测证据与边界见根目录 `README.md`**
 - 工作名：`LinguaForge`（正式名字待定）
 - 配套文档：[可行性文档](./Unity游戏汉化软件-可行性文档.md)、[RenpyThief 只读分析](./REA-游戏一键汉化工具-初步分析.md)
+
+> 实现校正（2026-12-21，后续实测）：官方 XUnity.AutoTranslator **5.6.4** 的 `CustomTranslate.dll` 只有 `CustomTranslateEndpoint`（`CustomTranslate`，GET、单条、响应纯文本），没有旧版 `CustomTranslateV2`。实际安装器已改用 `[Custom] Url=http://127.0.0.1:<port>/api/xunity/<projectId>/translate/v1/<token>`；桥同时保留旧版 POST 批量路由作为兼容/测试接口。Mono-x64/x86 runtime packs 已按官方摘要固定并实测；IL2CPP 尚未锁定。本文以下 5.1/5.3 的 `CustomTranslateV2` 批量合同是旧版兼容设计，不是当前生成的 XUnity 配置。
 
 ## 1. 目标与边界
 
@@ -519,7 +521,7 @@ UI 顶部显示桥状态（运行/端口/最近请求时间/最近错误），�
 
 ## 13. 许可与安全实现要求
 
-- 上游 BepInEx、XUnity.AutoTranslator、ResourceRedirector 等必须来自官方发布或经核验的来源；记录版本、许可证、哈希。`BepInEx` 的 LGPL 等义务、XUnity 的 MIT 声明、字体 OFL、模型许可证分别保留。
+- 上游 BepInEx、XUnity.AutoTranslator、ResourceRedirector 等必须来自官方发布或经核验的来源；记录版本、许可证、哈希。本次固定的 BepInEx **v5.4.23.6 release tag LICENSE 为 MIT**（与 XUnity v5.6.4 同一 MIT 文本；不是只依据仓库元数据的旧标签），已保存于 `third_party/UnityRuntime/`；字体 OFL、模型许可证另行保留。
 - 不直接复制 RenpyThief 的加壳 EXE、账号/付费/会员逻辑、云端地址；复用开源组件也应优先取官方版本，避免版权/供应链风险。
 - 注入/修改进程仅用于用户有权且有备份的单机环境；UI 首次安装前显示风险声明并要求确认。检测到反作弊/在线游戏不承诺支持。
 - 密钥 DPAPI 加密；本地桥不对外网暴露；日志默认脱敏；OCR 截图仅在内存中处理（不落盘，除非用户显式保存）。

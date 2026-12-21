@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -18,6 +20,9 @@ public partial class MainWindow : Window
     private bool _uiReady;
     private bool _installing;
     private OcrWindowController? _ocrController;
+    private const int OcrHotkeyId = 0x4F43;
+    private HwndSource? _hwndSource;
+    private bool _hotkeyRegistered;
 
     public MainWindow(AppServices services)
     {
@@ -25,6 +30,27 @@ public partial class MainWindow : Window
         InitializeComponent();
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _statusTimer.Tick += (_, _) => UpdateRuntimeStatus();
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _hwndSource = PresentationSource.FromVisual(this) as HwndSource;
+        if (_hwndSource == null) return;
+        _hwndSource.AddHook(WndProc);
+        uint key = (uint)KeyInterop.VirtualKeyFromKey(Key.O);
+        _hotkeyRegistered = NativeMethods.RegisterHotKey(_hwndSource.Handle, OcrHotkeyId,
+            NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT, key);
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == OcrHotkeyId)
+        {
+            handled = true;
+            Dispatcher.BeginInvoke(new Action(async () => await ToggleOcrFromHotkeyAsync()));
+        }
+        return IntPtr.Zero;
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -37,9 +63,13 @@ public partial class MainWindow : Window
         RefreshProviders();
         RefreshMemory();
         RefreshGlossary();
+        FillOcrSettingsControls();
         RefreshOcrAvailability();
         RefreshOcrWindows();
         UpdateRuntimeStatus();
+        OcrHotkeyText.Text = _hotkeyRegistered
+            ? "全局热键 Ctrl+Alt+O 已注册：游戏在前台时直接打开框选；OCR 运行中再按一次停止并返回本窗口。"
+            : "全局热键 Ctrl+Alt+O 注册失败（可能被其他程序占用）；仍可使用下方按钮。";
 
         if (_services.Bridge.IsRunning)
         {
@@ -60,6 +90,12 @@ public partial class MainWindow : Window
     {
         _statusTimer.Stop();
         _ocrController?.Stop();
+        if (_hwndSource != null)
+        {
+            if (_hotkeyRegistered) NativeMethods.UnregisterHotKey(_hwndSource.Handle, OcrHotkeyId);
+            _hwndSource.RemoveHook(WndProc);
+            _hwndSource = null;
+        }
     }
 
     private void UpdateRuntimeStatus()
@@ -465,6 +501,10 @@ public partial class MainWindow : Window
             _services.Settings.SourceLanguage = LanguageCodes.Normalize(from);
             _services.Settings.TargetLanguage = LanguageCodes.Normalize(to);
             _services.SaveSettings();
+            OcrSourceLangBox.Text = _services.Settings.SourceLanguage;
+            OcrTargetLangBox.Text = _services.Settings.TargetLanguage;
+            UnitySourceLangBox.Text = _services.Settings.SourceLanguage;
+            UnityTargetLangBox.Text = _services.Settings.TargetLanguage;
             UnityLogText.Text = $"开始安装 {_gameInfo.RuntimePack}…";
             var progress = new Progress<string>(message => UnityLogText.Text = message);
             var record = await UnityInstaller.InstallAsync(_gameInfo, from, to, _services.Settings.Port, _services.Settings.ApiToken,
@@ -534,6 +574,47 @@ public partial class MainWindow : Window
         }
     }
 
+    private void FillOcrSettingsControls()
+    {
+        var choices = OcrService.AvailableLanguageTags.ToList();
+        string configured = _services.Settings.OcrLanguage;
+        if (!choices.Contains(configured, StringComparer.OrdinalIgnoreCase)) choices.Insert(0, configured);
+        OcrLanguageCombo.ItemsSource = choices;
+        OcrLanguageCombo.SelectedItem = choices.FirstOrDefault(x => string.Equals(x, configured, StringComparison.OrdinalIgnoreCase)) ?? choices.FirstOrDefault();
+        OcrFontSizeBox.Text = _services.Settings.OcrFontSize.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+        OcrPollIntervalBox.Text = _services.Settings.OcrPollIntervalMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        OcrThresholdBox.Text = _services.Settings.OcrChangeThreshold.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        OcrSourceLangBox.Text = _services.Settings.SourceLanguage;
+        OcrTargetLangBox.Text = _services.Settings.TargetLanguage;
+    }
+
+    private void OcrSaveSettings_Click(object sender, RoutedEventArgs e)
+    {
+        string language = OcrLanguageCombo.SelectedItem as string ?? _services.Settings.OcrLanguage;
+        if (!OcrService.CanRecognize(language)) { ShowWarning($"Windows OCR 无法创建语言引擎「{language}」。请安装对应 OCR 语言资源或选择可用语言。"); return; }
+        if (!double.TryParse(OcrFontSizeBox.Text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double fontSize) || fontSize < 12 || fontSize > 72)
+        { ShowWarning("浮层字号必须在 12 到 72 之间。"); return; }
+        if (!int.TryParse(OcrPollIntervalBox.Text.Trim(), out int poll) || poll < 150 || poll > 3000)
+        { ShowWarning("轮询间隔必须在 150 到 3000 毫秒之间。"); return; }
+        if (!double.TryParse(OcrThresholdBox.Text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double threshold) || threshold < 0.001 || threshold > 0.25)
+        { ShowWarning("变化阈值必须在 0.001 到 0.25 之间（建议 0.01–0.05）。"); return; }
+        string from = LanguageCodes.Normalize(OcrSourceLangBox.Text.Trim());
+        string to = LanguageCodes.Normalize(OcrTargetLangBox.Text.Trim());
+        if (from.Length == 0 || to.Length == 0) { ShowWarning("源语言和目标语言不能为空。"); return; }
+        var s = _services.Settings;
+        s.OcrLanguage = language;
+        s.OcrFontSize = fontSize;
+        s.OcrPollIntervalMs = poll;
+        s.OcrChangeThreshold = threshold;
+        s.SourceLanguage = from;
+        s.TargetLanguage = to;
+        _services.SaveSettings();
+        UnitySourceLangBox.Text = from;
+        UnityTargetLangBox.Text = to;
+        RefreshOcrAvailability();
+        OcrSettingsStatusText.Text = $"已保存：OCR {language}，{from} → {to}，字号 {fontSize:0.#}，轮询 {poll} ms，阈值 {threshold:0.###}。对下一次 OCR 会话生效。";
+    }
+
     private void RefreshOcrWindows()
     {
         var windows = NativeMethods.ListWindows();
@@ -545,7 +626,6 @@ public partial class MainWindow : Window
 
     private async void OcrSelectAndStart_Click(object sender, RoutedEventArgs e)
     {
-        if (OcrWindowCombo.SelectedItem is not WindowInfo target) { ShowWarning("请先选择一个目标游戏窗口。"); return; }
         if (_ocrController is { IsRunning: true })
         {
             _ocrController.Stop();
@@ -553,25 +633,54 @@ public partial class MainWindow : Window
             MessageBox.Show("OCR 已停止。", "灵译 LinguaForge", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+        if (OcrWindowCombo.SelectedItem is not WindowInfo target) { ShowWarning("请先选择一个目标游戏窗口。"); return; }
+        await StartOcrAsync(target);
+    }
+
+    private async Task ToggleOcrFromHotkeyAsync()
+    {
+        if (_ocrController is { IsRunning: true })
+        {
+            _ocrController.Stop();
+            if (!IsVisible) Show();
+            WindowState = WindowState.Normal;
+            Activate();
+            OcrStatusText.Text = "OCR 已停止（热键 Ctrl+Alt+O）。";
+            return;
+        }
+        var foreground = NativeMethods.ForegroundWindowInfo();
+        if (foreground == null || string.Equals(foreground.ProcessName, "LinguaForge", StringComparison.OrdinalIgnoreCase))
+        {
+            FooterStatusText.Text = "Ctrl+Alt+O：请先将目标游戏窗口置于前台，再按热键。";
+            return;
+        }
+        await StartOcrAsync(foreground);
+    }
+
+    private void EnsureOcrController()
+    {
+        if (_ocrController != null) return;
+        _ocrController = new OcrWindowController(_services);
+        _ocrController.StatusChanged += text => Dispatcher.InvokeAsync(() => OcrStatusText.Text = text);
+        _ocrController.Recognized += (source, translation) => Dispatcher.InvokeAsync(() =>
+        {
+            OcrResultPreview.Text = $"原文（OCR）：{source}\n译文：{translation}";
+            OcrStatusText.Text = $"OCR 已完成 · 原文 {source.Length} 字符";
+        });
+    }
+
+    private async Task StartOcrAsync(WindowInfo target)
+    {
         try
         {
-            if (_ocrController == null)
-            {
-                _ocrController = new OcrWindowController(_services);
-                _ocrController.StatusChanged += text => Dispatcher.InvokeAsync(() => OcrStatusText.Text = text);
-                _ocrController.Recognized += (source, translation) => Dispatcher.InvokeAsync(() =>
-                {
-                    OcrResultPreview.Text = translation;
-                    OcrStatusText.Text = $"最近识别：{source}";
-                });
-            }
+            EnsureOcrController();
             // Let the game window be visible while the user drags the region. The taskbar icon restores
             // this window so the same button can stop OCR again.
             WindowState = WindowState.Minimized;
-            bool started = await _ocrController.SelectAndStartAsync(this, target);
+            bool started = await _ocrController!.SelectAndStartAsync(this, target);
             if (started)
             {
-                OcrStatusText.Text = "OCR 正在运行：移动或缩放目标窗口时选区会跟随。再次点击此按钮或主窗口关闭时停止。";
+                OcrStatusText.Text = "OCR 正在运行：移动或缩放目标窗口时选区会跟随。再按 Ctrl+Alt+O，或恢复本窗口后再次点击按钮即可停止。";
             }
             else
             {

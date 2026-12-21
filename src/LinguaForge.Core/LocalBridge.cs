@@ -41,8 +41,11 @@ public sealed class LocalBridge : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, Port));
         var app = builder.Build();
-        app.MapGet("/api/health", () => Results.Json(new { ok = true, service = "LinguaForge", version = "0.1.0" }));
+        app.MapGet("/api/health", () => Results.Json(new { ok = true, service = "LinguaForge", version = "0.2.0" }));
         app.MapPost("/api/xunity/{projectId}/translate", HandleXunityAsync);
+        // Official XUnity.AutoTranslator 5.6.4 ships CustomTranslate (GET, plain-text response), not the
+        // older CustomTranslateV2 batch endpoint. The token is part of the localhost URL path.
+        app.MapGet("/api/xunity/{projectId}/translate/v1/{token}", HandleXunityV1Async);
         await app.StartAsync(ct);
         _app = app;
         IsRunning = true;
@@ -94,6 +97,43 @@ public sealed class LocalBridge : IAsyncDisposable
         string auth = ctx.Request.Headers.Authorization.ToString();
         if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) supplied = auth[7..].Trim();
         return string.Equals(supplied, expected, StringComparison.Ordinal);
+    }
+
+    private async Task<IResult> HandleXunityV1Async(HttpContext ctx, string projectId, string token)
+    {
+        Interlocked.Increment(ref _requestCount);
+        LastActivityLocal = DateTime.Now;
+        try
+        {
+            if (!string.Equals(token, _settings.Value.ApiToken, StringComparison.Ordinal))
+                return Results.Text("unauthorized", statusCode: 401);
+            if (string.IsNullOrWhiteSpace(projectId) || projectId.Length > 80)
+                return Results.Text("invalid projectId", statusCode: 400);
+            string text = ctx.Request.Query["text"].ToString();
+            if (string.IsNullOrWhiteSpace(text)) return Results.Text("missing text", statusCode: 400);
+            if (text.Length > 8000) return Results.Text("text too long", statusCode: 413);
+            string from = ctx.Request.Query["from"].ToString();
+            string to = ctx.Request.Query["to"].ToString();
+            if (from.Length == 0) from = _settings.Value.SourceLanguage;
+            if (to.Length == 0) to = _settings.Value.TargetLanguage;
+            string[] translated = await _coordinator.TranslateAsync(projectId, from, to, new[] { text }, ctx.RequestAborted);
+            LastMessage = $"刚刚翻译 1 条（{projectId}，{LanguageCodes.Normalize(from)} → {LanguageCodes.Normalize(to)}，CustomTranslate v1）";
+            return Results.Text(translated[0], "text/plain; charset=utf-8");
+        }
+        catch (OperationCanceledException) when (ctx.RequestAborted.IsCancellationRequested)
+        {
+            return Results.StatusCode(499);
+        }
+        catch (TranslationProviderException ex)
+        {
+            LastMessage = "翻译失败：" + Short(ex.Message, 220);
+            return Results.Text("error: " + ex.Message, "text/plain; charset=utf-8", statusCode: 502);
+        }
+        catch (Exception ex)
+        {
+            LastMessage = "内部错误：" + Short(ex.Message, 220);
+            return Results.Text("error: " + Short(ex.Message, 500), "text/plain; charset=utf-8", statusCode: 500);
+        }
     }
 
     private static string Short(string s, int max) => s.Length <= max ? s : s[..max];

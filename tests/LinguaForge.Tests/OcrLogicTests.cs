@@ -31,4 +31,14 @@ public sealed class OcrLogicTests
         Assert.True(ScreenCapture.Difference(a, changed) > 0.1);
         Assert.Equal(1.0, ScreenCapture.Difference(a, Array.Empty<double>()));
     }
+
+    [Fact]
+    public void WorkAreaForScreenPoint_ReturnsUsableMonitorBounds()
+    {
+        var area = NativeMethods.WorkAreaFor(new IntRect(10, 10, 100, 100));
+        Assert.NotNull(area);
+        Assert.True(area!.Value.Width >= 640);
+        Assert.True(area.Value.Height >= 480);
+        Assert.True(area.Value.Right > 10 && area.Value.Bottom > 10);
+    }
 }

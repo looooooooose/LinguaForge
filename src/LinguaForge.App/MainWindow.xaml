@@ -289,6 +289,43 @@
                         <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,12"
                                    Text="OCR 使用 Windows 内置离线识别引擎。先选目标游戏窗口，再框选一块区域；当区域内画面变化并稳定后自动识别原文，译文显示在选区旁的置顶浮层中，选区跟随窗口移动。请使用窗口化或无边框模式，独占全屏通常无法显示透明浮层。"/>
                         <TextBlock x:Name="OcrAvailabilityText" TextWrapping="Wrap" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,8" Text="正在检查 Windows OCR 语言…"/>
+                        <TextBlock x:Name="OcrHotkeyText" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8" Text="全局热键 Ctrl+Alt+O：游戏在前台时直接打开框选；OCR 运行中再按一次停止并返回本窗口。"/>
+                        <Border Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="识别与翻译设置" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,4"/>
+                                <TextBlock Text="参考 LunaTranslator 的核心设置结构：先选源/目标语言与 OCR 引擎，再调检测参数。保存后对后续 OCR 识别与翻译生效；字号对下一次选区生效。" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
+                                <WrapPanel Margin="0,6,0,0">
+                                    <StackPanel Margin="0,0,14,8">
+                                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="12" Text="OCR 识别语言"/>
+                                        <ComboBox x:Name="OcrLanguageCombo" Width="142" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,14,8">
+                                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="12" Text="源语言"/>
+                                        <TextBox x:Name="OcrSourceLangBox" Width="86" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,14,8">
+                                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="12" Text="目标语言"/>
+                                        <TextBox x:Name="OcrTargetLangBox" Width="96" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,14,8">
+                                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="12" Text="浮层字号"/>
+                                        <TextBox x:Name="OcrFontSizeBox" Width="64" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,14,8">
+                                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="12" Text="轮询间隔 ms"/>
+                                        <TextBox x:Name="OcrPollIntervalBox" Width="76" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,14,8">
+                                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="12" Text="变化阈值 0–1"/>
+                                        <TextBox x:Name="OcrThresholdBox" Width="76" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </WrapPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="保存 OCR / 翻译设置" Style="{StaticResource PrimaryButton}" Click="OcrSaveSettings_Click"/>
+                                    <TextBlock x:Name="OcrSettingsStatusText" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Text="默认：字号 26，轮询 350 ms，阈值 0.018"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>

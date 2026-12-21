@@ -1,28 +1,38 @@
 # Unity 运行库包（本地放置，不提交）
 
-安装器需要的 Doorstop/BepInEx/XUnity 负载体积大、与 Unity 版本相关，而且本次未能从 GitHub release 下载资产，所以仓库中不包含这些二进制。请从官方项目获取并保留各自的 LICENSE。
+安装器需要的 Doorstop/BepInEx/XUnity 是运行时负载：体积较大、与 Unity 版本相关，所以二进制不进入 Git。可通过仓库脚本从已锁定的官方资产重建：
 
-建议来源与已验证过的上游版本线（供后续固定版本时参考，**不是自动下载或兼容性承诺**）：
-
-- BepInEx 5：官方 release `v5.4.23.6` 的 `BepInEx_win_x64_5.4.23.6.zip` / `BepInEx_win_x86_5.4.23.6.zip`，对应 Mono 包。
-- XUnity.AutoTranslator：官方 release `v5.6.4` 的 `XUnity.AutoTranslator-BepInEx-5.6.4.zip`、`XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.4.zip`。
-- XUnity.ResourceRedirector：官方 2.1.0 的 BepInEx / BepInEx-IL2CPP 包。
-- IL2CPP：需要与目标 Unity 版本匹配的 BepInEx 6 IL2CPP（Doorstop 4/6 + 对应 CoreCLR 运行时）。不能任意拿一个版本套所有游戏。
-
-将合并后的负载放在本目录的 `Unity/<包名>/`：
-
-```text
-Unity/Mono-x64/
-  winhttp.dll
-  doorstop_config.ini
-  BepInEx/core/...
-  BepInEx/plugins/XUnity.AutoTranslator/...
-  BepInEx/plugins/XUnity.ResourceRedirector/...
-Unity/Mono-x86/
-Unity/IL2CPP-x64/
-Unity/IL2CPP-x86/
+```powershell
+powershell -ExecutionPolicy Bypass -File ..\..\..\scripts\fetch-unity-runtime.ps1
+# 强制只用官方直连：-NoMirror
+# 离线或测试时复用已核验下载缓存：-CacheDirectory <downloads-dir>
 ```
 
-`AutoTranslatorConfig.ini` 不放入模板，由安装器按游戏项目、语言、桥接端口和随机 token 生成到 `BepInEx/config/AutoTranslatorConfig.ini`。本目录下的 `Unity/` 被 `.gitignore` 忽略；构建时已有文件会复制到输出目录的 `runtimes/Unity/`。也可以用环境变量 `LINGUAFORGE_RUNTIME_ROOT` 指向其他已组装的根目录。
+`scripts/unity-runtime.lock.json` 固定了官方资产的 URL、大小和 GitHub Release API 给出的 SHA-256。脚本先尝试 GitHub 官方直连；失败时仅在使用镜像后仍按官方摘要校验，内容一致才接受。所有归档和两个 pack 的完整清单也写入本地 `RUNTIME_MANIFEST.txt`。
 
-如果复用第三方工具随包的开源组件做实验，应单独记录来源、版本和哈希，并保留许可；不要把它当作已核验的官方上游负载。
+当前已锁定的 Mono 负载：
+
+| 包 | 输入 | 版本 |
+| --- | --- | --- |
+| `Mono-x64` | BepInEx win x64 + XUnity.AutoTranslator BepInEx + ResourceRedirector BepInEx | 5.4.23.6 / 5.6.4 / 2.1.0 |
+| `Mono-x86` | 同上 x86 | 5.4.23.6 / 5.6.4 / 2.1.0 |
+
+Pinned license evidence (at their official release tags): `LICENSE` for BepInEx v5.4.23.6 and XUnity.AutoTranslator v5.6.4 is the MIT license. Copies are tracked in `third_party/UnityRuntime/` and copied to each pack's `LICENSES/` folder.
+
+```text
+Unity/Mono-x64|Mono-x86/
+  winhttp.dll
+  doorstop_config.ini
+  .doorstop_version
+  BepInEx/core/...
+  BepInEx/plugins/XUnity.AutoTranslator/Translators/CustomTranslate.dll
+  BepInEx/plugins/XUnity.ResourceRedirector/...
+  LICENSES/...
+  RUNTIME_MANIFEST.txt
+```
+
+`AutoTranslatorConfig.ini` 不在模板中，由安装器按项目、语言、桥端口与随机 token 生成到 `BepInEx/config/AutoTranslatorConfig.ini`。该目录（`runtimes/Unity/`）被 `.gitignore` 忽略；构建时已有文件会复制到输出目录的 `runtimes/Unity/`。应用也可用环境变量 `LINGUAFORGE_RUNTIME_ROOT` 指向其他组装根目录。
+
+**官方 XUnity 5.6.4 的端点差异**：该版本只包含 `CustomTranslate`（`Endpoint=CustomTranslate`，GET，单条，纯文本响应）。因此生成的配置使用 `[Custom] Url=http://127.0.0.1:<port>/api/xunity/<projectId>/translate/v1/<token>`；旧版 `CustomTranslateV2` 不再作为配置目标。需要批量的旧端点 POST 路由仍保留在桥中仅作兼容测试。
+
+**IL2CPP 未包含在此脚本内**：BepInEx 6 的 IL2CPP 负载需匹配目标 Unity 版本/后端 interop，不能像 Mono 一样用一组通用 5.4 资产代替；待取得经过目标游戏验证的版本和有出处的校验值后再加入 lock。

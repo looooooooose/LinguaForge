@@ -120,6 +120,13 @@ public static class UnityInstaller
             {
                 string current = Security.Sha256File(dest);
                 if (current == file.Sha256) { File.Delete(dest); removed++; }
+                else if (string.Equals(file.RelativePath, Path.Combine("BepInEx", "config", "AutoTranslatorConfig.ini"), StringComparison.OrdinalIgnoreCase))
+                {
+                    // XUnity may rewrite/normalize its generated INI while running. It is our generated
+                    // wiring, not a user document, so it must not survive an uninstall pointing at a dead bridge.
+                    File.Delete(dest);
+                    removed++;
+                }
                 else { changed++; report?.Invoke("保留被改动过的文件，不自动删除：" + file.RelativePath); }
             }
             if (!string.IsNullOrEmpty(file.BackupPath) && File.Exists(file.BackupPath))
@@ -156,10 +163,12 @@ public static class UnityInstaller
     {
         from = LanguageCodes.Normalize(from);
         to = LanguageCodes.Normalize(to);
-        // XUnity reads AutoTranslatorConfig.ini from BepInEx\config. Keys not set here use XUnity's own defaults.
+        // XUnity.AutoTranslator 5.6.4 ships CustomTranslate (GET, one text, plain-text body). The token is
+        // embedded in the localhost path because this upstream endpoint has no header/static-field option.
+        // Keys not set here use XUnity's own defaults.
         return $$"""
 [Service]
-Endpoint=CustomTranslateV2
+Endpoint=CustomTranslate
 FallbackEndpoint=
 
 [General]
@@ -194,16 +203,8 @@ FallbackFontTextMeshPro=
 [Texture]
 EnableTextureTranslation=False
 
-[CustomV2]
-Url=http://127.0.0.1:{{port}}/api/xunity/{{projectId}}/translate
-Method=POST
-BodyFormat=Json
-MaxBatchSize=8
-FromField=from
-ToField=to
-TextsField=texts
-ResponsePath=data.translations
-StaticFields=token={{token}}
+[Custom]
+Url=http://127.0.0.1:{{port}}/api/xunity/{{projectId}}/translate/v1/{{token}}
 EnableShortDelay=True
 DisableSpamChecks=True
 """;
