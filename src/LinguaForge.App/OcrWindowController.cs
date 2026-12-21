@@ -16,6 +16,7 @@ public sealed class OcrWindowController
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private volatile bool _running;
+    private int _sessionId;
     private IntPtr _targetHwnd;
     private int _relativeX, _relativeY, _width, _height;
     private string _lastOcrText = "";
@@ -67,8 +68,9 @@ public sealed class OcrWindowController
         _trackTimer.Tick += TrackTimer_Tick;
         _trackTimer.Start();
         _cts = new CancellationTokenSource();
+        int sessionId = ++_sessionId;
         _running = true;
-        _loop = Task.Run(() => LoopAsync(_cts.Token));
+        _loop = Task.Run(() => LoopAsync(sessionId, _cts.Token));
         StatusChanged?.Invoke("OCR 正在运行：当选区画面变化并稳定后会自动识别与翻译。");
         return Task.FromResult(true);
     }
@@ -104,16 +106,17 @@ public sealed class OcrWindowController
         UpdateOverlayGeometry();
     }
 
-    private async Task LoopAsync(CancellationToken ct)
+    private async Task LoopAsync(int sessionId, CancellationToken ct)
     {
         double[]? pending = null;
         double[]? lastAccepted = null;
-        try
+        while (!ct.IsCancellationRequested && sessionId == _sessionId)
         {
-            while (!ct.IsCancellationRequested)
+            try
             {
                 int delay = Math.Clamp(_services.Settings.OcrPollIntervalMs, 150, 2000);
                 await Task.Delay(delay, ct).ConfigureAwait(false);
+                if (sessionId != _sessionId) break;
                 if (!NativeMethods.IsWindow(_targetHwnd) || !NativeMethods.IsWindowVisible(_targetHwnd) || NativeMethods.IsIconic(_targetHwnd))
                     continue;
 
@@ -133,12 +136,12 @@ public sealed class OcrWindowController
                 {
                     pending = null;
                     lastAccepted = frame.Signature;
-                    DispatchOverlay(() => _overlay?.SetStatus("正在识别文字…"));
+                    DispatchOverlay(sessionId, () => _overlay?.SetStatus("正在识别文字…"));
                     string text = await OcrService.RecognizeAsync(frame.Image, _services.Settings.OcrLanguage).ConfigureAwait(false);
-                    if (ct.IsCancellationRequested) break;
+                    if (ct.IsCancellationRequested || sessionId != _sessionId) break;
                     if (string.IsNullOrWhiteSpace(text))
                     {
-                        DispatchOverlay(() => _overlay?.SetStatus("未识别到文字"));
+                        DispatchOverlay(sessionId, () => _overlay?.SetStatus("未识别到文字"));
                         continue;
                     }
                     if (text == _lastOcrText) continue;
@@ -146,13 +149,13 @@ public sealed class OcrWindowController
                     string snippet = text.Replace('\n', ' ');
                     if (snippet.Length > 60) snippet = snippet[..60] + "…";
                     StatusChanged?.Invoke($"识别到文字：{snippet} · 正在翻译…");
-                    DispatchOverlay(() => _overlay?.SetStatus("正在翻译…"));
+                    DispatchOverlay(sessionId, () => _overlay?.SetStatus("正在翻译…"));
                     string[] translated = await _services.Coordinator.TranslateAsync(
                         _services.Settings.OcrProjectId, _services.Settings.SourceLanguage, _services.Settings.TargetLanguage,
                         new[] { text }, ct).ConfigureAwait(false);
-                    if (ct.IsCancellationRequested) break;
+                    if (ct.IsCancellationRequested || sessionId != _sessionId) break;
                     string result = translated[0];
-                    DispatchOverlay(() => _overlay?.SetTranslation(result));
+                    DispatchOverlay(sessionId, () => _overlay?.SetTranslation(result));
                     Recognized?.Invoke(text, result);
                 }
                 else
@@ -160,25 +163,40 @@ public sealed class OcrWindowController
                     pending = frame.Signature;
                 }
             }
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            StatusChanged?.Invoke("OCR 已停止，错误：" + ex.Message);
-            Application.Current?.Dispatcher.BeginInvoke(() => Stop());
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                if (sessionId != _sessionId) break;
+                // Transient provider/OCR errors should not permanently kill the live session.
+                // Reset the stability state so the same frame is retried after a backoff.
+                pending = null;
+                lastAccepted = null;
+                _lastOcrText = "";
+                StatusChanged?.Invoke("OCR 本轮失败，将自动重试：" + ex.Message);
+                DispatchOverlay(sessionId, () => _overlay?.SetStatus("翻译暂时失败，稍后重试…"));
+                try { await Task.Delay(1500, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
+            }
         }
     }
 
-    private void DispatchOverlay(Action action)
+    private void DispatchOverlay(int sessionId, Action action)
     {
         var dispatcher = Application.Current?.Dispatcher;
         if (dispatcher == null) return;
-        dispatcher.BeginInvoke(action);
+        dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (sessionId == _sessionId && _running) action();
+        }));
     }
 
     public void Stop()
     {
         if (!_running) return;
+        _sessionId++;
         _running = false;
         _trackTimer?.Stop();
         _trackTimer = null;
