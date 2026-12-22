@@ -19,7 +19,7 @@
 ## 2. 已运行验证
 
 - `dotnet build LinguaForge.sln -c Release --no-restore`：**0 警告 0 错误**。
-- `dotnet test LinguaForge.sln -c Release --no-build --no-restore`：**125/125 通过，0 跳过**（约 8 秒）。
+- `dotnet test LinguaForge.sln -c Release --no-build --no-restore`：**125/125 通过，0 跳过**（约 8 秒）；增量翻译记忆加入后全量 **155/155**（新增 ProjectMemoryTests 20 + IncrementalCoordinatorTests 10）。
 - GitHub Actions `CI`（windows-latest）：[run 51065989235 成功](https://github.com/looooooooose/LinguaForge/actions/runs/51065989235)。
 - 实际启动新构建（独立 `--data-dir _envcheck/v012-smoke`）：窗口标题正常；`/api/health` → `200 {"ok":true,"service":"LinguaForge","version":"0.12.0"}`；`FileVersion=0.12.0.0`。
 - 首页 UI：Windows MCP 截图确认工作台游戏优先布局；UI 子智能体实机走通目录选择→分析卡→一键 `InstallAsync→LaunchAsync`（临时假 Unity 目录，真实复制 Mono-x64 运行库并写 games.json/installs.json）、已有加载器确认门、重装、游戏库启动/改名/移除/恢复。

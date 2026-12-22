@@ -23,6 +23,14 @@ public partial class MainWindow : Window
     private int _homeInspectVersion;
     private List<TranslationEntry> _memoryEntries = new();
     private TranslationEntry? _selectedMemoryEntry;
+    private List<ProjectMemoryBucket> _memoryArchiveBuckets = new();
+    private string? _memoryArchiveError;
+    private int _memoryArchiveUnits;
+    private int _memoryArchiveManualUnits;
+    private int _memoryArchiveAutoUnits;
+    private int _memoryArchiveViews;
+    private int _memoryArchiveCorruptLines;
+    private bool _updatingMemorySettings;
     private GlossaryEntry? _selectedGlossaryEntry;
     private bool _uiReady;
     private bool _installing;
@@ -53,6 +61,8 @@ public partial class MainWindow : Window
     private static readonly Brush NeutralStatusForeground = MakeBrush("#FF475467");
     private static readonly Brush LaunchStatusBackground = MakeBrush("#FFEFF8FF");
     private static readonly Brush LaunchStatusForeground = MakeBrush("#FF175CD3");
+    private static readonly Brush MutedTextBrush = MakeBrush("#FF667085");
+    private static readonly Brush AccentPanelBackground = MakeBrush("#FFE0F2EF");
 
     private static SolidColorBrush MakeBrush(string hex)
         => new((Color)ColorConverter.ConvertFromString(hex)!);
@@ -136,6 +146,7 @@ public partial class MainWindow : Window
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        FillMemorySettingsControls();
         _uiReady = true;
         _statusTimer.Start();
         DataDirText.Text = "本地数据目录：" + _services.DataDir;
@@ -362,8 +373,9 @@ public partial class MainWindow : Window
     // Translation memory
     // ---------------------------------------------------------------------
 
-    private void RefreshMemory(string? selectId = null)
+    private void RefreshMemory(string? selectId = null, bool reloadArchive = true)
     {
+        if (reloadArchive) ReloadMemoryArchive();
         var all = _services.Memory.Snapshot();
         string query = MemorySearchBox?.Text?.Trim() ?? "";
         IEnumerable<TranslationEntry> filtered = all;
@@ -380,14 +392,26 @@ public partial class MainWindow : Window
         MemoryGrid.ItemsSource = _memoryEntries;
         var selectEntry = _memoryEntries.FirstOrDefault(entry => entry.Id == wanted);
         MemoryGrid.SelectedItem = selectEntry;
-        MemorySummaryText.Text = $"共 {all.Count} 条 · 人工 {all.Count(x => x.Manual)} · 自动 {all.Count(x => !x.Manual)}" +
-                                 (query.Length > 0 ? $" · 筛选结果 {_memoryEntries.Count}" : "");
+
+        string summary = $"SQLite 共 {all.Count} 条 · 人工 {all.Count(x => x.Manual)} · 自动 {all.Count(x => !x.Manual)}";
+        if (_memoryArchiveError != null)
+            summary += " · 每游戏翻译档读取失败：" + _memoryArchiveError;
+        else if (_memoryArchiveBuckets.Count > 0)
+            summary += $" · 每游戏翻译档 {_memoryArchiveBuckets.Count} 个文件 / {_memoryArchiveUnits} 个 Unit / {_memoryArchiveViews} 个 View（人工 {_memoryArchiveManualUnits}）";
+        else
+            summary += " · 暂无每游戏翻译档";
+        if (_memoryArchiveError == null && _memoryArchiveCorruptLines > 0)
+            summary += $" · 已跳过损坏行 {_memoryArchiveCorruptLines}";
+        if (query.Length > 0) summary += $" · 筛选结果 {_memoryEntries.Count}";
+        MemorySummaryText.Text = summary;
+
         if (selectEntry == null)
         {
             _selectedMemoryEntry = null;
             MemorySourceText.Text = "选择上方一条记忆后，可在此改写为人工译文。";
             TranslationEditBox.Text = "";
         }
+        UpdateMemoryFileInfoText();
     }
 
     private void MemoryGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -397,15 +421,17 @@ public partial class MainWindow : Window
             _selectedMemoryEntry = entry;
             MemorySourceText.Text = $"原文：{entry.Source}    ·    项目 {entry.ProjectId}    ·    {entry.Origin}";
             TranslationEditBox.Text = entry.Translation;
+            MemoryEditHint.Foreground = MutedTextBrush;
             MemoryEditHint.Text = entry.Manual
-                ? "人工译文已锁定，自动翻译不会覆盖它。"
-                : "这是自动译文；修改并保存后会锁定为人工译文。";
+                ? "人工译文已锁定，自动翻译不会覆盖它；保存/删除会同步到该游戏的翻译档。"
+                : "这是自动译文；修改并保存后会锁定为人工译文，并同步到该游戏的翻译档。";
+            UpdateMemoryFileInfoText();
         }
     }
 
     private void MemorySearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_uiReady) RefreshMemory();
+        if (_uiReady) RefreshMemory(reloadArchive: false);
     }
 
     private void MemoryRefresh_Click(object sender, RoutedEventArgs e) => RefreshMemory(_selectedMemoryEntry?.Id);
@@ -418,40 +444,345 @@ public partial class MainWindow : Window
         return removed;
     }
 
+    // ---------------------------------------------------------------------
+    // Per-game incremental memory archive (LinguaForge\memory under the game directory)
+    // ---------------------------------------------------------------------
+
+    private void FillMemorySettingsControls()
+    {
+        var settings = _services.Settings;
+        UseIncrementalMemoryCheckBox.IsChecked = settings.UseIncrementalMemory;
+        IncludePreviousContextCheckBox.IsChecked = settings.IncludePreviousContext;
+        MemorySettingsStatusText.Foreground = MutedTextBrush;
+        MemorySettingsStatusText.Text = "切换后立即保存并生效。";
+        UpdateMemorySettingsDisplay();
+    }
+
+    private void UpdateMemorySettingsDisplay()
+    {
+        bool enabled = UseIncrementalMemoryCheckBox.IsChecked == true;
+        MemoryArchiveModeText.Text = enabled ? "已启用" : "未启用";
+        MemoryArchiveModeText.Foreground = enabled ? AccentTextBrush : NeutralStatusForeground;
+        MemoryArchiveBadge.Background = enabled ? AccentPanelBackground : NeutralStatusBackground;
+    }
+
+    private void MemorySettingsCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_uiReady || _updatingMemorySettings) return;
+        bool useIncremental = UseIncrementalMemoryCheckBox.IsChecked == true;
+        bool includePrevious = IncludePreviousContextCheckBox.IsChecked == true;
+        var settings = _services.Settings;
+        if (settings.UseIncrementalMemory == useIncremental && settings.IncludePreviousContext == includePrevious)
+        {
+            UpdateMemorySettingsDisplay();
+            return;
+        }
+        bool oldUseIncremental = settings.UseIncrementalMemory;
+        bool oldIncludePrevious = settings.IncludePreviousContext;
+        settings.UseIncrementalMemory = useIncremental;
+        settings.IncludePreviousContext = includePrevious;
+        try
+        {
+            _services.SaveSettings();
+            MemorySettingsStatusText.Foreground = AccentTextBrush;
+            MemorySettingsStatusText.Text =
+                $"已保存并生效：每游戏翻译档{(useIncremental ? "已启用" : "未启用")}；增量翻译" +
+                $"{(includePrevious ? "会带上上一句作参考" : "只翻译新增片段")}。";
+        }
+        catch (Exception ex)
+        {
+            settings.UseIncrementalMemory = oldUseIncremental;
+            settings.IncludePreviousContext = oldIncludePrevious;
+            _updatingMemorySettings = true;
+            try
+            {
+                UseIncrementalMemoryCheckBox.IsChecked = oldUseIncremental;
+                IncludePreviousContextCheckBox.IsChecked = oldIncludePrevious;
+            }
+            finally { _updatingMemorySettings = false; }
+            MemorySettingsStatusText.Foreground = DangerTextBrush;
+            MemorySettingsStatusText.Text = "设置保存失败（已恢复原值）：" + ex.Message;
+        }
+        UpdateMemorySettingsDisplay();
+    }
+
+    private void ReloadMemoryArchive()
+    {
+        _memoryArchiveError = null;
+        try
+        {
+            _memoryArchiveBuckets = _services.ProjectMemory.OpenAll().ToList();
+            (_memoryArchiveUnits, _memoryArchiveManualUnits) = CountMemoryArchiveUnits(_memoryArchiveBuckets);
+            _memoryArchiveAutoUnits = Math.Max(0, _memoryArchiveUnits - _memoryArchiveManualUnits);
+            _memoryArchiveViews = _memoryArchiveBuckets.Sum(bucket => bucket.ViewCount);
+            _memoryArchiveCorruptLines = _memoryArchiveBuckets.Sum(bucket => bucket.CorruptLineCount);
+        }
+        catch (Exception ex)
+        {
+            _memoryArchiveBuckets = new List<ProjectMemoryBucket>();
+            _memoryArchiveUnits = 0;
+            _memoryArchiveManualUnits = 0;
+            _memoryArchiveAutoUnits = 0;
+            _memoryArchiveViews = 0;
+            _memoryArchiveCorruptLines = 0;
+            _memoryArchiveError = ex.Message;
+        }
+    }
+
+    private static (int Units, int Manual) CountMemoryArchiveUnits(IReadOnlyList<ProjectMemoryBucket> buckets)
+    {
+        int units = 0;
+        int manual = 0;
+        foreach (var bucket in buckets)
+        {
+            var list = bucket.GetUnits();
+            units += list.Count;
+            manual += list.Count(unit => unit.Manual);
+        }
+        return (units, manual);
+    }
+
+    private void UpdateMemoryFileInfoText()
+    {
+        var entry = _selectedMemoryEntry;
+        ProjectMemoryBucket? bucket = null;
+        string? openError = null;
+        if (entry != null)
+        {
+            try { bucket = _services.ProjectMemory.Open(entry.ProjectId, entry.SourceLanguage, entry.TargetLanguage); }
+            catch (Exception ex) { openError = ex.Message; }
+        }
+        if (openError != null)
+        {
+            MemoryFileInfoText.Text = "读取所选项目的每游戏翻译档失败：" + openError;
+            return;
+        }
+        if (bucket != null)
+        {
+            bool exists = false;
+            try { exists = File.Exists(bucket.FilePath); } catch { }
+            MemoryFileInfoText.Text = $"当前所选项目的翻译档（{bucket.UnitCount} 个 Unit / {bucket.ViewCount} 个 View）：{bucket.FilePath}" +
+                                      (exists ? "" : "（尚未生成文件，将在首次增量翻译或保存人工译文时写入）");
+            return;
+        }
+        if (entry != null)
+        {
+            MemoryFileInfoText.Text = $"当前所选项目 {entry.ProjectId} 未关联可用的游戏目录（未安装或目录不可写），未使用每游戏翻译档；该记忆仍保存在 SQLite。";
+            return;
+        }
+        if (_memoryArchiveError != null)
+        {
+            MemoryFileInfoText.Text = "每游戏翻译档读取失败：" + _memoryArchiveError;
+            return;
+        }
+        if (_memoryArchiveBuckets.Count > 0)
+        {
+            MemoryFileInfoText.Text = $"已发现 {_memoryArchiveBuckets.Count} 个每游戏翻译档，共 {_memoryArchiveUnits} 个 Unit / {_memoryArchiveViews} 个 View（人工 {_memoryArchiveManualUnits}）；选择一条记忆可查看对应文件路径。";
+            return;
+        }
+        MemoryFileInfoText.Text = "尚未发现每游戏翻译档；启用后，游戏中的增量翻译会写入游戏目录 LinguaForge\\memory。";
+    }
+
+    private void MemoryOpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var entry = _selectedMemoryEntry;
+            ProjectMemoryBucket? bucket = null;
+            if (entry != null)
+                bucket = _services.ProjectMemory.Open(entry.ProjectId, entry.SourceLanguage, entry.TargetLanguage);
+            if (bucket == null && entry == null && _memoryArchiveBuckets.Count == 0)
+                ReloadMemoryArchive();
+            if (bucket == null && entry == null && _memoryArchiveBuckets.Count > 0)
+                bucket = _memoryArchiveBuckets[0];
+
+            if (bucket != null)
+            {
+                if (File.Exists(bucket.FilePath))
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{bucket.FilePath}\"") { UseShellExecute = true });
+                    return;
+                }
+                string? dir = Path.GetDirectoryName(bucket.FilePath);
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                {
+                    Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+                    return;
+                }
+                ShowInfo("该游戏的每游戏翻译档尚未生成，首次增量翻译或保存人工译文后会写入：\n" + bucket.FilePath);
+                return;
+            }
+
+            // No bucket: fall back to an install record so the user can still reach the memory folder.
+            InstallRecord? install;
+            if (entry != null)
+                install = _services.Installs.Snapshot().FirstOrDefault(r =>
+                    string.Equals(r.ProjectId, entry.ProjectId, StringComparison.OrdinalIgnoreCase));
+            else
+                install = _services.Installs.Snapshot().FirstOrDefault(r => Directory.Exists(r.GamePath));
+
+            if (install != null)
+            {
+                string memoryDir = Path.Combine(install.GamePath, "LinguaForge", "memory");
+                if (Directory.Exists(memoryDir))
+                {
+                    Process.Start(new ProcessStartInfo { FileName = memoryDir, UseShellExecute = true });
+                    return;
+                }
+                if (Directory.Exists(install.GamePath))
+                {
+                    ShowInfo("该游戏的每游戏翻译档尚未生成，启用后会写入：\n" + memoryDir);
+                    return;
+                }
+            }
+
+            ShowInfo(entry != null
+                ? "当前所选记忆没有关联到已安装的游戏目录，无法定位每游戏翻译档。OCR 与旧项目的记忆保存在 SQLite 中。"
+                : "尚未生成每游戏翻译档。启用「每游戏翻译档」并翻译游戏文本后，会写入 <游戏目录>\\LinguaForge\\memory\\<源语言>-to-<目标语言>.jsonl。");
+        }
+        catch (Exception ex)
+        {
+            ShowWarning("无法打开翻译档目录：" + ex.Message);
+        }
+    }
+
+    private void SetMemoryEditHint(string text, bool isError = false)
+    {
+        MemoryEditHint.Foreground = isError ? DangerTextBrush : MutedTextBrush;
+        MemoryEditHint.Text = text;
+    }
+
+    private (bool Synced, bool Failed, string Message) SyncMemoryArchiveManual(TranslationEntry entry, string translation)
+    {
+        try
+        {
+            var bucket = _services.ProjectMemory.Open(entry.ProjectId, entry.SourceLanguage, entry.TargetLanguage);
+            if (bucket == null)
+                return (false, false, "该项目未关联可用的游戏目录（未安装或目录不可写），未写入每游戏翻译档");
+            bool updated = bucket.UpdateUnitToManual(entry.Source, translation);
+            return updated
+                ? (true, false, "已同步到每游戏翻译档")
+                : (false, false, "翻译档中未找到对应 Unit 或 View，仅更新了 SQLite");
+        }
+        catch (Exception ex)
+        {
+            return (false, true, "每游戏翻译档同步失败：" + ex.Message);
+        }
+    }
+
+    private string DeleteMemoryArchiveUnit(TranslationEntry entry)
+    {
+        try
+        {
+            var bucket = _services.ProjectMemory.Open(entry.ProjectId, entry.SourceLanguage, entry.TargetLanguage);
+            if (bucket == null)
+                return "该项目未关联可用的游戏目录（未安装或目录不可写），未改动每游戏翻译档";
+            bool deleted = bucket.DeleteUnit(entry.Source);
+            return deleted
+                ? "已同步删除每游戏翻译档中的对应 Unit 与派生 View"
+                : "翻译档中未找到对应 Unit 或 View，仅删除了 SQLite 记录";
+        }
+        catch (Exception ex)
+        {
+            return "每游戏翻译档删除失败：" + ex.Message;
+        }
+    }
+
+    private (int Files, int Units, string? Error) ClearAllMemoryArchiveAuto()
+    {
+        int files = 0;
+        int units = 0;
+        var errors = new List<string>();
+        IReadOnlyList<ProjectMemoryBucket> buckets;
+        try { buckets = _services.ProjectMemory.OpenAll(); }
+        catch (Exception ex) { return (0, 0, "读取每游戏翻译档失败：" + ex.Message); }
+        foreach (var bucket in buckets)
+        {
+            try
+            {
+                units += bucket.ClearAuto();
+                files++;
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{Path.GetFileName(bucket.FilePath)}：{ex.Message}");
+            }
+        }
+        return (files, units, errors.Count == 0 ? null : string.Join("；", errors));
+    }
+
     private void MemorySaveManual_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedMemoryEntry == null) { ShowWarning("请先在记忆列表里选择一条记录。"); return; }
+        var entry = _selectedMemoryEntry;
         string translation = TranslationEditBox.Text.Trim();
         if (translation.Length == 0) { ShowWarning("人工译文不能为空。"); return; }
-        if (!_services.Memory.SaveManual(_selectedMemoryEntry.Id, translation)) { ShowWarning("未找到该记忆，可能已被删除。"); return; }
+        bool saved;
+        try { saved = _services.Memory.SaveManual(entry.Id, translation); }
+        catch (Exception ex) { ShowWarning("保存人工译文失败：" + ex.Message); return; }
+        if (!saved) { ShowWarning("未找到该记忆，可能已被删除。"); return; }
+
+        var sync = SyncMemoryArchiveManual(entry, translation);
         ClearXUnityGeneratedCaches();
-        RefreshMemory(_selectedMemoryEntry.Id);
-        MemoryEditHint.Text = "已保存为人工译文并锁定；已清理 XUnity 自动缓存，重启游戏后生效。";
+        RefreshMemory(entry.Id);
+        SetMemoryEditHint(sync.Synced
+            ? "已保存为人工译文并锁定，已同步到每游戏翻译档并清理 XUnity 自动缓存；重启游戏后生效。"
+            : "已保存为人工译文并锁定；" + sync.Message + "。已清理 XUnity 自动缓存，重启游戏后生效。",
+            isError: sync.Failed);
+        if (sync.Failed) ShowWarning("SQLite 已保存人工译文，但" + sync.Message + "。");
         UpdateRuntimeStatus();
     }
 
     private void MemoryDelete_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedMemoryEntry == null) { ShowWarning("请先在记忆列表里选择一条记录。"); return; }
+        var entry = _selectedMemoryEntry;
         if (MessageBox.Show("删除所选翻译记忆？下次遇到同一原文会重新请求翻译。", "灵译 LinguaForge", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        _services.Memory.Delete(_selectedMemoryEntry.Id);
+        try { _services.Memory.Delete(entry.Id); }
+        catch (Exception ex) { ShowWarning("删除翻译记忆失败：" + ex.Message); return; }
+        string archiveNote = DeleteMemoryArchiveUnit(entry);
         ClearXUnityGeneratedCaches();
         _selectedMemoryEntry = null;
         RefreshMemory();
         UpdateRuntimeStatus();
+        bool archiveFailed = archiveNote.Contains("失败", StringComparison.Ordinal);
+        SetMemoryEditHint("已删除所选译文；" + archiveNote + "；已清理 XUnity 自动缓存。", isError: archiveFailed);
+        if (archiveFailed) ShowWarning("SQLite 记录已删除，但" + archiveNote + "。");
     }
 
     private void MemoryClearAuto_Click(object sender, RoutedEventArgs e)
     {
+        ReloadMemoryArchive();
         int autoCount = _services.Memory.Snapshot().Count(x => !x.Manual);
-        if (autoCount == 0) { ShowInfo("没有自动译文可清除。"); return; }
-        if (MessageBox.Show($"将删除 {autoCount} 条自动译文（人工译文保留）。继续？", "灵译 LinguaForge", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        int removed = _services.Memory.ClearAuto();
-        ClearXUnityGeneratedCaches();
+        int archiveAutoCount = _memoryArchiveAutoUnits;
+        if (autoCount == 0 && archiveAutoCount == 0)
+        {
+            ShowInfo(_memoryArchiveError == null
+                ? "没有自动译文可清除。"
+                : "没有 SQLite 自动译文可清除；每游戏翻译档读取失败：" + _memoryArchiveError);
+            return;
+        }
+        string prompt = $"将删除 {autoCount} 条 SQLite 自动译文" +
+                        (archiveAutoCount > 0 ? $"与 {archiveAutoCount} 个每游戏翻译档自动 Unit（含派生 View）" : "") +
+                        "，人工译文与人工 Unit 保留。继续？";
+        if (MessageBox.Show(prompt, "灵译 LinguaForge", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        int removed;
+        try { removed = _services.Memory.ClearAuto(); }
+        catch (Exception ex) { ShowWarning("清除 SQLite 自动译文失败：" + ex.Message); return; }
+        var archive = ClearAllMemoryArchiveAuto();
+        int caches = ClearXUnityGeneratedCaches();
         _selectedMemoryEntry = null;
         RefreshMemory();
         UpdateRuntimeStatus();
-        MemoryEditHint.Text = $"已清除 {removed} 条自动译文。";
+        SetMemoryEditHint(
+            $"已清除 {removed} 条 SQLite 自动译文" +
+            (archive.Error == null
+                ? $"、{archive.Files} 个每游戏翻译档的 {archive.Units} 个自动 Unit 及派生 View"
+                : $"；每游戏翻译档清理失败：{archive.Error}") +
+            $"，并清理 {caches} 个 XUnity 自动缓存。",
+            isError: archive.Error != null);
+        if (archive.Error != null) ShowWarning("SQLite 自动译文已清除，但部分每游戏翻译档清理失败：" + archive.Error);
     }
 
     // ---------------------------------------------------------------------
@@ -493,9 +824,14 @@ public partial class MainWindow : Window
     private void InvalidateAutoForGlossaryChange()
     {
         int removed = _services.Memory.ClearAuto();
+        var archive = ClearAllMemoryArchiveAuto();
         int caches = ClearXUnityGeneratedCaches();
         UpdateRuntimeStatus();
-        GlossaryStatusText.Text = $"术语已更新；已清除 {removed} 条自动译文并清理 {caches} 个 XUnity 自动缓存。人工译文不受影响。";
+        GlossaryStatusText.Text = archive.Error == null
+            ? $"术语已更新；已清除 {removed} 条 SQLite 自动与 {archive.Units} 个翻译档 Unit，清理 {caches} 个 XUnity 缓存。人工译文不受影响。"
+            : $"术语已更新；已清除 {removed} 条 SQLite 自动译文，清理 {caches} 个 XUnity 缓存；部分翻译档清理失败。";
+        if (archive.Error != null) ShowWarning("自动译文已部分清理，但每游戏翻译档清理失败：" + archive.Error);
+        if (_uiReady) RefreshMemory(_selectedMemoryEntry?.Id);
     }
 
     private void GlossaryAdd_Click(object sender, RoutedEventArgs e)

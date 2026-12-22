@@ -189,6 +189,19 @@ public class ProviderRouter : IDisposable
     /// </remarks>
     public virtual async Task<string[]> TranslateAsync(ProviderProfile profile, string from, string to, IReadOnlyList<string> texts,
         CancellationToken ct, HttpMessageHandler? handler = null)
+        => await TranslateCoreAsync(profile, from, to, texts, context: null, ct, handler);
+
+    /// <summary>
+    /// Translate only new text while optionally giving the previous sentence as read-only context.
+    /// The context is never included in the returned translation. LibreTranslate has no context
+    /// parameter, so it falls back to a normal translation of the delta.
+    /// </summary>
+    public virtual Task<string[]> TranslateWithContextAsync(ProviderProfile profile, string from, string to, IReadOnlyList<string> texts,
+        string? context, CancellationToken ct, HttpMessageHandler? handler = null)
+        => TranslateCoreAsync(profile, from, to, texts, context, ct, handler);
+
+    private async Task<string[]> TranslateCoreAsync(ProviderProfile profile, string from, string to, IReadOnlyList<string> texts,
+        string? context, CancellationToken ct, HttpMessageHandler? handler = null)
     {
         if (texts == null || texts.Count == 0) return Array.Empty<string>();
         ct.ThrowIfCancellationRequested();
@@ -203,7 +216,7 @@ public class ProviderRouter : IDisposable
         {
             return profile.Kind == ProviderKinds.LibreTranslate
                 ? await LibreTranslateAsync(profile, from, to, texts, requestToken, ct, handler)
-                : await OpenAiCompatibleAsync(profile, from, to, texts, requestToken, ct, handler);
+                : await OpenAiCompatibleAsync(profile, from, to, texts, requestToken, ct, handler, context);
         }
         catch (TranslationProviderException)
         {
@@ -306,8 +319,17 @@ public class ProviderRouter : IDisposable
         "Return ONLY a valid JSON array of strings, with exactly the same number of items and the same order as the input. No markdown, no commentary, no object wrapper. " +
         "Preserve numbering, line breaks, punctuation style, rich-text tags and any protected tokens of the form ⟦N⟧ exactly; never translate or remove those tokens.";
 
+    private static string BuildSystemPrompt(string from, string to, string? context)
+    {
+        string prompt = BuildSystemPrompt(from, to);
+        if (string.IsNullOrWhiteSpace(context)) return prompt;
+        return prompt + "\n\nINCREMENTAL TRANSLATION CONTEXT (READ-ONLY, DO NOT TRANSLATE OR REPEAT):\n" + context +
+               "\nThe input array contains ONLY the newly appended text. Translate only that new text and return only its translation(s); " +
+               "the previous translation is already on screen and must not be repeated.";
+    }
+
     private async Task<string[]> OpenAiCompatibleAsync(ProviderProfile profile, string from, string to, IReadOnlyList<string> texts,
-        CancellationToken requestToken, CancellationToken callerToken, HttpMessageHandler? handler)
+        CancellationToken requestToken, CancellationToken callerToken, HttpMessageHandler? handler, string? context = null)
     {
         if (string.IsNullOrWhiteSpace(profile.Model))
             throw Fail(ProviderErrorCodes.InvalidConfig, "OpenAI 兼容途径没有填写模型名。");
@@ -315,7 +337,7 @@ public class ProviderRouter : IDisposable
         HttpClient client = _httpClients.GetClient(handler);
         string endpoint = EndpointForOpenAi(profile.BaseUrl);
         string apiKey = Security.Unprotect(profile.ApiKeyProtected);
-        string system = BuildSystemPrompt(from, to);
+        string system = BuildSystemPrompt(from, to, context);
         var input = texts.ToArray();
         var request = new
         {

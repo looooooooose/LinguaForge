@@ -1,6 +1,6 @@
 # 需求澄清与设计：追加文本、翻译记忆归属、增量翻译
 
-状态：讨论稿，尚未实现。日期：2026-12-22。
+状态：已按本文 P0/P1 主方案实现并实测；P2 仅完成上下文开关、迁移与清理，通用全量预热仍未做。日期：2026-12-22。
 
 ## 1. 用户实际遇到的现象
 
@@ -185,3 +185,30 @@
 
 建议先实现上面 P0 两步；它同时解决用户提的三点（游戏单独文件、下次直接读取、不要整段重复翻译），
 而“全游戏一次性预译”留作可选预热功能，不作为主路径。
+
+## 9. 实际实现状态（2026-12-22）
+
+- **P0 已实现**：`ProjectMemory.cs` 的 `ProjectMemoryText`/`ProjectMemoryLayout`/`ProjectMemoryManager`/
+  `ProjectMemoryBucket` 提供 `<游戏目录>\LinguaForge\project.json` 稳定 ID、`LinguaForge\memory\<from>-to-<to>.jsonl`
+  （meta/unit/view，UTF-8 中文不转义，UTF-8 原子重写、坏行备份）。`TranslationCoordinator` 的增量路径在
+  每游戏档可用且设置 `UseIncrementalMemory=true` 时生效；精确 View 命中不调用提供方。
+- **P0 已实现**：安全前缀规划只复用完整句末边界或换行边界后的已确认 View。`S1→S1+Δ` 第二次只把 `Δ`
+  送提供方；`TryCommitIncrement` 校验过期计划、避免重复写入；完整 View 不写入 SQLite 记忆页（SQLite
+  只镜像本次真实翻译的 Unit）。
+- **P1 已实现**：`IncludePreviousContext=false` 默认只送 Δ；设为 true 时 OpenAI 兼容提供方收到只读
+  前句源文+译文上下文，但输入仍只包含 Δ、只输出 Δ 译文，不重复拼接前缀。`_incrementalInFlight`
+  做同 key single-flight，并挂完成清理；唯一调用方取消后失败任务不会永久污染下次重试。
+  `MirrorCommittedUnit` 对复用已有 delta unit 的情况仍镜像其实入库译文，不让 SQLite 与 JSONL 不一致。
+- **P1 已实现**：旧 SQLite 中该游戏的记录在空归档首次请求时迁移到 JSONL（manual 保留）；游戏目录
+  可读写的 `project.json` 在 Workflow 安装/检查中沿用稳定 ID。主窗口「翻译记忆」页新增每游戏翻译档卡片、
+  两个开关、文件/Unit/View 信息与打开目录；手工译文/删除/清除全部自动/术语表自动失效会同步更新
+  各 bucket，卸载注入器不删除翻译档。
+- **P2 部分完成**：可选上文开关、旧记忆迁移、JSONL 可携带导出（文件本身）/人工编辑/删除/清理已实现；
+  通用“启动前全量读游戏文本并预热”/离线清单导入未实现，仍保持可选后续项，不把它当作本轮主路径。
+- **测试**：`ProjectMemoryTests` 20 条（含安全边界、迁移、损坏恢复、并发/stale）；`IncrementalCoordinatorTests`
+  10 条（只送 Δ、三次追加、重启/新 manager 命中、不安全前缀整段回退、上下文开关、single-flight、
+  取消后失败清理、复用单元镜像一致、旧 SQLite 迁移）；全量 **155/155**。
+- **真实 Qwen 冒烟（通过 Kestrel GET v1）**：合成游戏目录/临时 dataDir；首句 `むかしむかし、あるところに……`
+  3829ms → 14字译文；追加 `おひめさまがいました。` 4134ms → 22字拼合译文（内部 unit u2 仅11字增量）；
+  同句再次请求 1ms 返回；重启新进程后 105ms 从游戏目录 JSONL 精确命中；文件 5 行=meta+2 units+2 views，
+  SQLite 仅 2 条 unit 源（首句长度15、增量11），无整段派生重复行。

@@ -43,10 +43,12 @@ public sealed class GameWorkflowTests
                 : "F|" + Path.GetRelativePath(root, p) + "|" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(p)))));
     }
 
-    private static string FilesFingerprint(string root)
+    private static string FilesFingerprint(string root, bool excludeLinguaForgeMetadata = false)
     {
         if (!Directory.Exists(root)) return "<missing>";
         return string.Join("\n", Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+            .Where(p => !excludeLinguaForgeMetadata ||
+                        !Path.GetRelativePath(root, p).StartsWith("LinguaForge" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.Ordinal)
             .Select(p => Path.GetRelativePath(root, p) + "|" + Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(p)))));
     }
@@ -865,7 +867,10 @@ public sealed class GameWorkflowTests
         Assert.False(File.Exists(Path.Combine(game, "BepInEx", "plugins", "XUnity", "fake-plugin.dll")));
         Assert.False(File.Exists(Path.Combine(game, "BepInEx", "config", "AutoTranslatorConfig.ini")));
         Assert.True(File.Exists(Path.Combine(game, "FakeGame.exe")));
-        Assert.Equal(filesBefore, FilesFingerprint(game)); // only original game files remain
+        // The portable project metadata under LinguaForge\ is intentionally kept with the game
+        // after uninstalling the loader; every original game file must still be byte-identical.
+        Assert.True(File.Exists(Path.Combine(game, "LinguaForge", "project.json")));
+        Assert.Equal(filesBefore, FilesFingerprint(game, excludeLinguaForgeMetadata: true));
         Assert.Null(services.Installs.Find(game));
 
         var stored = Assert.Single(services.GameLibrary.Snapshot());

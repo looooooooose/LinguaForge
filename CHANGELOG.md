@@ -13,11 +13,12 @@
 - `OcrTextDifferenceThreshold` 文本差去重；空白帧清基线修复；显示设置 UI。
 - Unity 安装/更新事务化 staging→校验→替换→失败回滚及崩溃 journal 恢复；卸载保留用户改动，不再被旧备份覆盖。
 - Provider 错误统一分类（timeout/network/HTTP/parse/batch limit → 502），HTTP 连接复用，批量回退预算；术语掩码不破坏结构占位符。
+- 每游戏可携带增量翻译记忆（`游戏目录\LinguaForge\memory\<from>-to-<to>.jsonl`）：安全句末前缀复用，只把新增片段送翻译；Unit 与派生 View 结构、稳定 `project.json`、原子写/坏行备份、旧 SQLite 记忆迁移、single-flight 与迟到/取消清理。记忆页新增开关（默认只送新增，可选带上句作参考）、文件信息、人工编辑/删除/清自动/术语失效同步；卸载保留翻译档。
 
 ### 调研与验证
 
 - 新增 `docs/ARCHITECTURE-v0.12.md` 与 `docs/research/`（注入对标、OCR 对标、架构审计原始证据）。
-- 自动化测试增至 125 项；覆盖安装失败回滚/更新保旧版/崩溃恢复、游戏工作流、OCR 行框布局/文本差/自捕获、提供方错误/资源复用/占位符。
+- 自动化测试增至 155 项；覆盖每游戏增量记忆/上下文开关/single-flight/旧记忆迁移、安装失败回滚/更新保旧版/崩溃恢复、游戏工作流、OCR 行框布局/文本差/自捕获、提供方错误/资源复用/占位符。
 
 ### 仍受限 / 本轮未完成
 

@@ -324,22 +324,66 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Style="{StaticResource SectionTitle}" Text="翻译记忆"/>
-                    <DockPanel Grid.Row="1" Margin="0,0,0,10">
-                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                            <TextBlock Text="搜索" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource MutedBrush}"/>
-                            <TextBox x:Name="MemorySearchBox" Width="300" TextChanged="MemorySearchBox_TextChanged"/>
-                        </StackPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Content="清除全部自动译文" Click="MemoryClearAuto_Click"/>
-                            <Button Content="刷新" Click="MemoryRefresh_Click"/>
-                        </StackPanel>
-                        <TextBlock x:Name="MemorySummaryText" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{StaticResource MutedBrush}"/>
-                    </DockPanel>
-                    <DataGrid Grid.Row="2" x:Name="MemoryGrid" SelectionChanged="MemoryGrid_SelectionChanged">
+
+                    <Border Grid.Row="1" Background="#FFF6FEFC" BorderBrush="#FF99F6E4" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,10">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="每游戏翻译档" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Border x:Name="MemoryArchiveBadge" Background="#FFE0F2EF" CornerRadius="10" Padding="8,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="MemoryArchiveModeText" Text="已启用" FontSize="11" Foreground="#FF0F766E"/>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,5,0,0"
+                                           Text="Unit 是最小句段单位：只把新增片段送给 AI；完整句子是派生的 View，不重复入库、也不重复调用 AI。每个游戏的翻译记忆随游戏目录保存在 游戏目录\LinguaForge\memory\&lt;源语言&gt;-to-&lt;目标语言&gt;.jsonl，复制或迁移整个游戏目录即可带走。OCR 实时翻译与未关联游戏目录的旧项目仍使用 SQLite 精确记忆。"/>
+                                <WrapPanel Margin="0,2,0,0">
+                                    <CheckBox x:Name="UseIncrementalMemoryCheckBox"
+                                              Content="启用每游戏翻译档（游戏目录 LinguaForge\memory）"
+                                              Checked="MemorySettingsCheckBox_Changed" Unchecked="MemorySettingsCheckBox_Changed"/>
+                                    <CheckBox x:Name="IncludePreviousContextCheckBox"
+                                              Content="增量翻译时带上一句作参考（默认只翻译新增片段）"
+                                              Checked="MemorySettingsCheckBox_Changed" Unchecked="MemorySettingsCheckBox_Changed"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="MemoryFileInfoText" TextWrapping="Wrap" Foreground="{StaticResource InkBrush}" FontSize="12" Margin="0,5,0,0"
+                                           Text="尚未发现每游戏翻译档；启用后，游戏中的增量翻译会写入游戏目录 LinguaForge\memory。"/>
+                                <TextBlock x:Name="MemorySettingsStatusText" TextWrapping="Wrap" Foreground="{StaticResource AccentBrush}" FontSize="12" Margin="0,4,0,0"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="16,2,0,0" VerticalAlignment="Top">
+                                <Button x:Name="MemoryOpenFolderButton" Content="打开翻译档目录" Click="MemoryOpenFolder_Click"
+                                        ToolTip="在资源管理器中定位当前所选记忆项目（或最近一个游戏）的每游戏翻译档"/>
+                                <TextBlock Text="随游戏目录保存 · 可迁移" FontSize="11" Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <StackPanel Grid.Row="2" Margin="0,0,0,8">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="搜索" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{StaticResource MutedBrush}"/>
+                                <TextBox x:Name="MemorySearchBox" Width="300" TextChanged="MemorySearchBox_TextChanged"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="清除全部自动译文" Click="MemoryClearAuto_Click"/>
+                                <Button Content="刷新" Click="MemoryRefresh_Click"/>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock x:Name="MemorySummaryText" Margin="0,6,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
+                    </StackPanel>
+
+                    <DataGrid Grid.Row="3" x:Name="MemoryGrid" SelectionChanged="MemoryGrid_SelectionChanged">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="来源" Binding="{Binding Origin}" Width="58"/>
                             <DataGridTextColumn Header="项目" Binding="{Binding ProjectId}" Width="112"/>
@@ -350,7 +394,7 @@
                             <DataGridTextColumn Header="更新时间" Binding="{Binding UpdatedAt}" Width="142"/>
                         </DataGrid.Columns>
                     </DataGrid>
-                    <Border Grid.Row="3" Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,10,0,0">
+                    <Border Grid.Row="4" Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,10,0,0">
                         <StackPanel>
                             <TextBlock x:Name="MemorySourceText" Foreground="{StaticResource MutedBrush}" Text="选择上方一条记忆后，可在此改写为人工译文。" TextTrimming="CharacterEllipsis"/>
                             <TextBox x:Name="TranslationEditBox" Margin="0,8,0,0" Height="64" AcceptsReturn="True" TextWrapping="Wrap"
@@ -358,7 +402,7 @@
                             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                                 <Button Content="保存为人工译文" Style="{StaticResource PrimaryButton}" Click="MemorySaveManual_Click"/>
                                 <Button Content="删除所选" Click="MemoryDelete_Click"/>
-                                <TextBlock x:Name="MemoryEditHint" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Text="人工译文不会被自动翻译覆盖。"/>
+                                <TextBlock x:Name="MemoryEditHint" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Text="人工译文不会被自动翻译覆盖；保存/删除会同步到该游戏的翻译档。"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>

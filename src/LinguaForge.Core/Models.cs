@@ -9,6 +9,10 @@ public sealed class AppSettings
     public string ApiToken { get; set; } = "";
     public string SourceLanguage { get; set; } = "ja";
     public string TargetLanguage { get; set; } = "zh-CN";
+    // Per-game incremental translation memory (LinguaForge\memory under the game directory).
+    public bool UseIncrementalMemory { get; set; } = true;
+    // Only translate the new suffix; optionally give the previous sentence as read-only context.
+    public bool IncludePreviousContext { get; set; }
     public string ActiveProviderId { get; set; } = "local-qwen";
     public List<ProviderProfile> Providers { get; set; } = new();
 

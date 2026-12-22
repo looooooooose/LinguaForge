@@ -189,6 +189,10 @@ public sealed class GameWorkflowService
             try
             {
                 var info = GameDetector.Detect(directory);
+                // A game directory carries its stable project identity with it. Existing installs
+                // without project.json keep the legacy path-based id until their next install.
+                string? portableId = ProjectMemoryLayout.ReadProjectId(info.GamePath);
+                if (!string.IsNullOrWhiteSpace(portableId)) info.ProjectId = portableId;
                 bool hasPack = UnityInstaller.HasPack(info, runtimeRoot);
                 string guidance = hasPack
                     ? $"可注入 · {info.RuntimePack} 运行库就绪。点击「一键汉化并启动」将备份原文件、安装 XUnity 并启动游戏。"
@@ -255,6 +259,16 @@ public sealed class GameWorkflowService
         progress?.Report("正在校验并安装汉化运行库…");
         var install = await UnityInstaller.InstallAsync(check.UnityInfo, source, target, _services.Settings.Port,
             _services.Settings.ApiToken, _services.DataDir, _services.Installs, allowExistingLoader, progress, ct, runtimeRoot).ConfigureAwait(false);
+        try
+        {
+            ProjectMemoryLayout.EnsureProject(check.GameDirectory, check.ProjectId,
+                Path.GetFileNameWithoutExtension(check.ExecutableName));
+        }
+        catch
+        {
+            // The translation file is optional for injection. If project.json cannot be written,
+            // the coordinator simply keeps using the legacy SQLite memory for this game.
+        }
         var record = _library.Find(check.ProjectId) ?? new GameProjectRecord { ProjectId = check.ProjectId };
         record.Name = string.IsNullOrWhiteSpace(record.Name) ? Path.GetFileNameWithoutExtension(check.ExecutableName) : record.Name;
         record.GameDirectory = check.GameDirectory;
