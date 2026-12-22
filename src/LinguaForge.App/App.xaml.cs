@@ -29,6 +29,29 @@ public partial class App : Application
                                 "\n\n请保留游戏目录，重新启动 LinguaForge 或稍后重试。", "LinguaForge",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
+            try
+            {
+                // Upgrade v0.12 SQLite memories into each game's portable LinguaForge\memory file
+                // immediately, even before the next XUnity request arrives.
+                if (_services.Settings.UseIncrementalMemory)
+                {
+                    var legacy = _services.Memory.Snapshot();
+                    foreach (var install in _services.Installs.Snapshot())
+                    {
+                        if (!System.IO.Directory.Exists(install.GamePath)) continue;
+                        var project = _services.GameLibrary.Find(install.ProjectId) ?? _services.GameLibrary.Find(install.GamePath);
+                        string from = LanguageCodes.Normalize(project?.SourceLanguage ?? _services.Settings.SourceLanguage);
+                        string to = LanguageCodes.Normalize(project?.TargetLanguage ?? _services.Settings.TargetLanguage);
+                        if (!legacy.Any(e => string.Equals(e.ProjectId, install.ProjectId, StringComparison.OrdinalIgnoreCase) &&
+                                             string.Equals(LanguageCodes.Normalize(e.SourceLanguage), from, StringComparison.OrdinalIgnoreCase) &&
+                                             string.Equals(LanguageCodes.Normalize(e.TargetLanguage), to, StringComparison.OrdinalIgnoreCase) &&
+                                             !string.IsNullOrWhiteSpace(e.Source) && !string.IsNullOrWhiteSpace(e.Translation))) continue;
+                        var bucket = _services.ProjectMemory.Open(install.ProjectId, from, to);
+                        if (bucket != null) _services.Coordinator.ImportLegacyMemory(bucket, install.ProjectId, from, to);
+                    }
+                }
+            }
+            catch { /* best-effort migration; legacy SQLite memory remains usable */ }
         }
         catch (Exception ex)
         {

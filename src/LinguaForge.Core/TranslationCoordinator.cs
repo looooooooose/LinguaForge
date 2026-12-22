@@ -299,6 +299,14 @@ public sealed class TranslationCoordinator
         }
     }
 
+    /// <summary>Called at startup so an existing game's SQLite memory becomes a portable file before its next game request.</summary>
+    public void ImportLegacyMemory(ProjectMemoryBucket bucket, string projectId, string from, string to)
+    {
+        from = LanguageCodes.Normalize(from);
+        to = LanguageCodes.Normalize(to);
+        ImportLegacyMemoryOnce(bucket, projectId, from, to);
+    }
+
     private void MirrorCommittedUnit(ProjectMemoryBucket bucket, string projectId, string from, string to,
         string unitText, string fallbackTranslation, ProviderProfile? profile)
     {
