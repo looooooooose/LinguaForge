@@ -12,7 +12,7 @@ namespace LinguaForge;
 /// <summary>Loopback-only HTTP bridge consumed by the injected Unity plugin and by the OCR controller.</summary>
 public sealed class LocalBridge : IAsyncDisposable
 {
-    public const string ProductVersion = "0.12.0";
+    public const string ProductVersion = "0.15.0";
     private readonly SettingsStore _settings;
     private readonly TranslationCoordinator _coordinator;
     private WebApplication? _app;

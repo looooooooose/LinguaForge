@@ -1,7 +1,7 @@
 # IL2CPP 运行库（实验性）与缺失处理
 
 日期：2026-12-22
-适用：LinguaForge v0.12.0 工作树 / Release 输出（Mono 运行库仍按原 lock 官方下载）
+适用：LinguaForge v0.15.0 工作树 / Release 输出（Mono 运行库仍按原 lock 官方下载）
 
 ## 1. “IL2CPP-x86 运行库缺失”不是系统缺组件
 
