@@ -199,7 +199,7 @@
   前句源文+译文上下文，但输入仍只包含 Δ、只输出 Δ 译文，不重复拼接前缀。`_incrementalInFlight`
   做同 key single-flight，并挂完成清理；唯一调用方取消后失败任务不会永久污染下次重试。
   `MirrorCommittedUnit` 对复用已有 delta unit 的情况仍镜像其实入库译文，不让 SQLite 与 JSONL 不一致。
-- **P1 已实现**：旧 SQLite 中该游戏的记录在空归档首次请求时迁移到 JSONL（manual 保留）；游戏目录
+- **P1 已实现**：旧 SQLite 中该游戏的记录在 App 启动时迁移到 JSONL（首次请求时也会兜底；manual 保留）；游戏目录
   可读写的 `project.json` 在 Workflow 安装/检查中沿用稳定 ID。主窗口「翻译记忆」页新增每游戏翻译档卡片、
   两个开关、文件/Unit/View 信息与打开目录；手工译文/删除/清除全部自动/术语表自动失效会同步更新
   各 bucket，卸载注入器不删除翻译档。
