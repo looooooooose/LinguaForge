@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  windows-build-test-package:
+  windows-build-test:
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -21,30 +21,17 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Cache verified Unity runtime archives
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}\LinguaForge-runtime-cache
-          key: unity-runtime-${{ hashFiles('scripts/unity-runtime.lock.json') }}
-
-      - name: Fetch official runtime archives and verify SHA-256
+      # Keep CI independent of GitHub release-download availability. The installer
+      # tests build their own fake runtime pack and the shipped Mono packs are
+      # assembled/verified separately by scripts/fetch-unity-runtime.ps1.
+      - name: Restore locked dependencies
         shell: pwsh
-        run: ./scripts/fetch-unity-runtime.ps1 -CacheDirectory "${{ runner.temp }}\LinguaForge-runtime-cache" -NoMirror
+        run: dotnet restore LinguaForge.sln --locked-mode
 
-      - name: Restore, build, test and package
-        id: package
+      - name: Build Release
         shell: pwsh
-        run: |
-          $version = (dotnet msbuild src\LinguaForge.App\LinguaForge.App.csproj -getProperty:Version -nologo).Trim()
-          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($version)) { exit 1 }
-          "version=$version" >> $env:GITHUB_OUTPUT
-          ./scripts/build-release.ps1 -Version $version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: dotnet build LinguaForge.sln -c Release --no-restore
 
-      - name: Upload unsigned portable artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: LinguaForge-${{ steps.package.outputs.version }}-win-x64
-          path: artifacts/LinguaForge-${{ steps.package.outputs.version }}-win-x64.zip
-          if-no-files-found: error
-          retention-days: 14
+      - name: Test Release
+        shell: pwsh
+        run: dotnet test LinguaForge.sln -c Release --no-build --no-restore

@@ -77,6 +77,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version 0.11
 - **自动化**：`dotnet test -c Release` 34/34 通过；`dotnet build -c Release` 0 警告 0 错误；`fetch-unity-runtime.ps1 -CacheDirectory …` 成功从已核验官方缓存重新组装两套包。新增纯几何测试覆盖底部翻转、候选空间不足时回退、右侧水平夹取、负坐标副屏、2880×1620/150% DPI 缩放。
 - **托盘**：用 Win32 `Shell_NotifyIcon` 实测 `ShowWindow(SW_MINIMIZE)` 后主窗口不可见但进程/桥仍活着，模拟托盘 `WM_LBUTTONDBLCLK` 回调后主窗口恢复且 `/api/health` 仍为 200。
 - **发布脚本**：`scripts/build-release.ps1` 全流程通过（restore 锁模式→Release 构建→34 测试→publish→zip）；发布目录 149 文件/约67.7MB，zip 约26.4MB，包含两套 Mono runtime。实际启动发布版 `LinguaForge.exe` 成功，FileVersion0.11.0.0，`/api/health` 返回 `version: 0.11.0` 和 200。包为 **framework-dependent**，目标机需 .NET9 Desktop Runtime；无签名。
+- **GitHub Actions CI**：`.github/workflows/ci.yml` 在 `windows-latest` 上锁定还原、Release 构建并运行 34 项测试。CI 不依赖外部运行库下载；发布包由本地已验证的 `build-release.ps1` 生成并上传到 GitHub Release。
 
 验证截图与日志由本轮交付另附在工作区（不在 Git 仓库内；截图含本机桌面，不应提交）。
 

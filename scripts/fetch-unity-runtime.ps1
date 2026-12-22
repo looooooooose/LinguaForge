@@ -26,8 +26,10 @@ function Get-Sha256([string]$path) {
 
 function Get-Archive([string]$url, [string]$destination) {
     if (-not (Test-Path -LiteralPath $url -PathType Leaf)) { return $false }
-    & curl.exe -fsSL --retry 3 --retry-all-errors --retry-delay 1 --connect-timeout 15 --max-time 90 -o $destination $url 2>$null
-    return ($LASTEXITCODE -eq 0)
+    $curlOutput = & curl.exe -fsSL --retry 3 --retry-all-errors --retry-delay 1 --connect-timeout 15 --max-time 90 -o $destination $url 2>&1
+    $ok = ($LASTEXITCODE -eq 0)
+    if (-not $ok) { Write-Warning "curl failed for $url`: $(($curlOutput | Out-String).Trim())" }
+    return $ok
 }
 
 $resolved = @{}
