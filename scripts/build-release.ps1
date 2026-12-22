@@ -24,11 +24,15 @@ try {
         "LinguaForge.dll",
         "LinguaForge.Core.dll",
         "runtimes\Unity\Mono-x64\BepInEx\plugins\XUnity.AutoTranslator\Translators\CustomTranslate.dll",
-        "runtimes\Unity\Mono-x86\winhttp.dll"
+        "runtimes\Unity\Mono-x86\winhttp.dll",
+        "runtimes\Unity\IL2CPP-x64\BepInEx\core\BepInEx.Unity.IL2CPP.dll",
+        "runtimes\Unity\IL2CPP-x64\dotnet\coreclr.dll",
+        "runtimes\Unity\IL2CPP-x86\BepInEx\core\BepInEx.Unity.IL2CPP.dll",
+        "runtimes\Unity\IL2CPP-x86\dotnet\coreclr.dll"
     )
     foreach ($relative in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $outputDir $relative) -PathType Leaf)) {
-            throw "Published output is missing $relative. Run scripts\fetch-unity-runtime.ps1 first."
+            throw "Published output is missing $relative. Run scripts\fetch-unity-runtime.ps1 for Mono and place both IL2CPP packs (see docs\IL2CPP-runtime.md) before packaging."
         }
     }
 
