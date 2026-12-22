@@ -1,5 +1,7 @@
 # 灵译 LinguaForge
 
+[![CI](https://github.com/looooooooose/LinguaForge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/looooooooose/LinguaForge/actions/workflows/ci.yml) · [公开仓库](https://github.com/looooooooose/LinguaForge) · [v0.11.0 Release / 便携包下载](https://github.com/looooooooose/LinguaForge/releases/tag/v0.11.0)
+
 Windows 上的 Unity 游戏汉化工作台。当前为 **v0.11.0**：已经在一份隔离的 Unity Mono 游戏副本上跑通「本机 Qwen4 模型 → 本地翻译桥 → XUnity → 游戏界面」，并在真实窗口中验证了 OCR 框选、译文浮层、窗口跟随、文字变化重识别、底边翻转和全局热键。
 
 > 仅在游戏副本上验证；没有向原始安装写入运行库，没有破解或绕过任何反作弊/DRM。游戏存档在语言试验前备份，并在试验后恢复。
