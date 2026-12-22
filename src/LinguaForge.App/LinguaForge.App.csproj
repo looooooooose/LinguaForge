@@ -6,7 +6,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>LinguaForge</AssemblyName>
     <RootNamespace>LinguaForge</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.11.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>

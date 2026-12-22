@@ -12,6 +12,7 @@ namespace LinguaForge;
 /// <summary>Loopback-only HTTP bridge consumed by the injected Unity plugin and by the OCR controller.</summary>
 public sealed class LocalBridge : IAsyncDisposable
 {
+    public const string ProductVersion = "0.11.0";
     private readonly SettingsStore _settings;
     private readonly TranslationCoordinator _coordinator;
     private WebApplication? _app;
@@ -41,7 +42,7 @@ public sealed class LocalBridge : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel(options => options.Listen(IPAddress.Loopback, Port));
         var app = builder.Build();
-        app.MapGet("/api/health", () => Results.Json(new { ok = true, service = "LinguaForge", version = "0.2.0" }));
+        app.MapGet("/api/health", () => Results.Json(new { ok = true, service = "LinguaForge", version = ProductVersion }));
         app.MapPost("/api/xunity/{projectId}/translate", HandleXunityAsync);
         // Official XUnity.AutoTranslator 5.6.4 ships CustomTranslate (GET, plain-text response), not the
         // older CustomTranslateV2 batch endpoint. The token is part of the localhost URL path.

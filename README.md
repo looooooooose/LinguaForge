@@ -1,6 +1,6 @@
 # 灵译 LinguaForge
 
-Windows 上的 Unity 游戏汉化工作台。当前为**基础架构 v0.2**：已经在一份隔离的 Unity Mono 游戏副本上跑通「本机 Qwen4 模型 → 本地翻译桥 → XUnity → 游戏界面」，并在真实窗口中验证了 OCR 框选、译文浮层、窗口跟随、文字变化重识别、底边翻转和全局热键。
+Windows 上的 Unity 游戏汉化工作台。当前为 **v0.11.0**：已经在一份隔离的 Unity Mono 游戏副本上跑通「本机 Qwen4 模型 → 本地翻译桥 → XUnity → 游戏界面」，并在真实窗口中验证了 OCR 框选、译文浮层、窗口跟随、文字变化重识别、底边翻转和全局热键。
 
 > 仅在游戏副本上验证；没有向原始安装写入运行库，没有破解或绕过任何反作弊/DRM。游戏存档在语言试验前备份，并在试验后恢复。
 
@@ -49,7 +49,7 @@ dotnet test LinguaForge.sln -c Release --no-build --no-restore --verbosity minim
 dotnet run --project src/LinguaForge.App -c Debug -- --data-dir .\App_Data
 
 # 构建未签名的框架依赖便携包（先跑 restore/build/test/publish，再生成 artifacts\*.zip）
-powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version 0.2.0
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version 0.11.0
 ```
 
 `scripts/fetch-unity-runtime.ps1` 将运行库放入 `src/LinguaForge.App/runtimes/Unity/{Mono-x64,Mono-x86}`；该目录被 `.gitignore` 忽略，构建时复制到输出目录相应位置。四个压缩包（x64/x86 BepInEx、XUnity.AutoTranslator、ResourceRedirector）已在本机通过官方直连或 `gh-proxy.org` 镜像获取并核对官方 API摘要；网络可能抖动，脚本会重新校验缓存。
@@ -74,7 +74,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version 0.2.
 - **日语 OCR 调优回归**：清晰日语测试窗 `こんにちは、世界！／セーブしてください。` 初次 ja-JP 识别在标点旁插空格并被模型误译「请注意安全」。已加入日文标点相邻空格归一、提示词补充 `セーブしてください` 的游戏语义；复测 OCR 文本归整为 `こんにちは、世界!セーブ、してください。`，真实 Qwen 输出「你好，世界!请存档。」。
 - **自动化**：`dotnet test -c Release` 34/34 通过；`dotnet build -c Release` 0 警告 0 错误；`fetch-unity-runtime.ps1 -CacheDirectory …` 成功从已核验官方缓存重新组装两套包。新增纯几何测试覆盖底部翻转、候选空间不足时回退、右侧水平夹取、负坐标副屏、2880×1620/150% DPI 缩放。
 - **托盘**：用 Win32 `Shell_NotifyIcon` 实测 `ShowWindow(SW_MINIMIZE)` 后主窗口不可见但进程/桥仍活着，模拟托盘 `WM_LBUTTONDBLCLK` 回调后主窗口恢复且 `/api/health` 仍为 200。
-- **发布脚本**：`scripts/build-release.ps1` 全流程通过（restore 锁模式→Release 构建→34 测试→publish→zip）；发布目录 149 文件/约67.7MB，zip 约26.4MB，包含两套 Mono runtime。实际启动发布版 `LinguaForge.exe` 成功，FileVersion0.2.0，`/api/health` 200。包为 **framework-dependent**，目标机需 .NET9 Desktop Runtime；无签名。
+- **发布脚本**：`scripts/build-release.ps1` 全流程通过（restore 锁模式→Release 构建→34 测试→publish→zip）；发布目录 149 文件/约67.7MB，zip 约26.4MB，包含两套 Mono runtime。实际启动发布版 `LinguaForge.exe` 成功，FileVersion0.11.0.0，`/api/health` 返回 `version: 0.11.0` 和 200。包为 **framework-dependent**，目标机需 .NET9 Desktop Runtime；无签名。
 
 验证截图与日志由本轮交付另附在工作区（不在 Git 仓库内；截图含本机桌面，不应提交）。
 
