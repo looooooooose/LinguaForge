@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.12.0 — 2026-12-22
+
+以 RenpyThief（注入交付）和 LunaTranslator（OCR 工作台）为对标的架构升级版。
+
+### 新增
+
+- 游戏优先工作台首页：拖放 exe/文件夹、fresh 分析卡、一次点击「一键汉化并启动」、最近游戏卡（再次启动、改名、恢复原状、移除、游玩时长累计）。
+- `GameWorkflowService` / `GameLibraryStore`：识别不支持的引擎并引导 OCR，不写其目录；持久化游戏库。
+- OCR 结构化行框、原地逐块译文覆盖（字号自适应/换行扩卡/字体与背景透明度）；保留气泡为默认。
+- 单次 OCR：自由屏幕框选 → 一次识别翻译 → 原地卡片；再次 OCR 复用上次选区；`Ctrl+Alt+Shift+O`。
+- `OcrTextDifferenceThreshold` 文本差去重；空白帧清基线修复；显示设置 UI。
+- Unity 安装/更新事务化 staging→校验→替换→失败回滚及崩溃 journal 恢复；卸载保留用户改动，不再被旧备份覆盖。
+- Provider 错误统一分类（timeout/network/HTTP/parse/batch limit → 502），HTTP 连接复用，批量回退预算；术语掩码不破坏结构占位符。
+
+### 调研与验证
+
+- 新增 `docs/ARCHITECTURE-v0.12.md` 与 `docs/research/`（注入对标、OCR 对标、架构审计原始证据）。
+- 自动化测试增至 125 项；覆盖安装失败回滚/更新保旧版/崩溃恢复、游戏工作流、OCR 行框布局/文本差/自捕获、提供方错误/资源复用/占位符。
+
+### 仍受限 / 本轮未完成
+
+- IL2CPP、原生 Ren'Py/RPG Maker 注入、通用 H-code 仍不在本轮实现；非 Unity 只识别并引导 OCR。
+- 原地 OCR/单次 OCR 的代码与纯逻辑/运行时探针、UI 冒烟已做，完整真实游戏多轮 GUI 实机尚未覆盖；无旋转 quad、无多区域/历史面板。
+- WGC/GPU 独占全屏、真实多屏混合 DPI、Win10、代码签名/MSI 仍未完成。
+- `--play`/单实例管道/游戏目录快捷启动器尚未实现；本轮的一键是 LinguaForge 内点击安装并启动。
+
 ## v0.11.0 — 2026-12-22
 
 首个公开发布的 LinguaForge Windows x64 便携版本。整合之前 v0.1 基础架构与 v0.2 实机验证增量，并将版本号统一为 0.11.0。

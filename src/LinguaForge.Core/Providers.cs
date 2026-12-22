@@ -1,15 +1,145 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace LinguaForge;
 
+/// <summary>Stable provider error codes surfaced by the router and mapped by the local bridge (502).</summary>
+public static class ProviderErrorCodes
+{
+    public const string InvalidConfig = "invalid_config";
+    public const string Timeout = "timeout";
+    public const string Network = "network";
+    public const string HttpError = "http_error";
+    public const string InvalidResponse = "invalid_response";
+    public const string BatchFailed = "batch_failed";
+    public const string FallbackLimit = "fallback_limit";
+    public const string Unknown = "provider_error";
+}
+
+/// <summary>Classified provider failure. <see cref="Code"/> is stable; <see cref="UserMessage"/> is display text.</summary>
+public sealed record ProviderError
+{
+    public string Code { get; init; } = ProviderErrorCodes.Unknown;
+    public string UserMessage { get; init; } = "";
+    public bool Retryable { get; init; }
+    public int? HttpStatus { get; init; }
+}
+
 public sealed class TranslationProviderException : Exception
 {
-    public TranslationProviderException(string message) : base(message) { }
-    public TranslationProviderException(string message, Exception inner) : base(message, inner) { }
+    public TranslationProviderException(string message) : this(message, null, ProviderErrorCodes.Unknown, false) { }
+    public TranslationProviderException(string message, Exception? inner) : this(message, inner, ProviderErrorCodes.Unknown, false) { }
+
+    public TranslationProviderException(ProviderError error, Exception? inner = null)
+        : base((error ?? throw new ArgumentNullException(nameof(error))).UserMessage, inner)
+    {
+        Error = error!;
+    }
+
+    private TranslationProviderException(string message, Exception? inner, string code, bool retryable) : base(message, inner)
+    {
+        Error = new ProviderError { Code = code, UserMessage = message, Retryable = retryable };
+    }
+
+    public ProviderError Error { get; }
+    public string Code => Error.Code;
+    public string UserMessage => Error.UserMessage;
+    public bool Retryable => Error.Retryable;
+    public int? HttpStatus => Error.HttpStatus;
+}
+
+/// <summary>Maps arbitrary provider-boundary failures to a stable <see cref="ProviderError"/>.</summary>
+public static class ProviderErrors
+{
+    public static ProviderError Classify(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        return exception switch
+        {
+            TranslationProviderException provider => provider.Error,
+            OperationCanceledException cancelled => new ProviderError
+            {
+                Code = ProviderErrorCodes.Timeout,
+                UserMessage = string.IsNullOrWhiteSpace(cancelled.Message) ? "翻译服务请求超时。" : "翻译服务请求超时：" + cancelled.Message,
+                Retryable = true
+            },
+            TimeoutException timeout => new ProviderError
+            {
+                Code = ProviderErrorCodes.Timeout,
+                UserMessage = string.IsNullOrWhiteSpace(timeout.Message) ? "翻译服务请求超时。" : "翻译服务请求超时：" + timeout.Message,
+                Retryable = true
+            },
+            HttpRequestException network => new ProviderError
+            {
+                Code = ProviderErrorCodes.Network,
+                UserMessage = "无法连接翻译服务：" + network.Message,
+                Retryable = true
+            },
+            SocketException socket => new ProviderError
+            {
+                Code = ProviderErrorCodes.Network,
+                UserMessage = "无法连接翻译服务：" + socket.Message,
+                Retryable = true
+            },
+            IOException io => new ProviderError
+            {
+                Code = ProviderErrorCodes.Network,
+                UserMessage = "读取翻译服务响应失败：" + io.Message,
+                Retryable = true
+            },
+            JsonException json => new ProviderError
+            {
+                Code = ProviderErrorCodes.InvalidResponse,
+                UserMessage = "无法解析翻译服务响应：" + json.Message,
+                Retryable = false
+            },
+            _ => new ProviderError { Code = ProviderErrorCodes.Unknown, UserMessage = exception.Message, Retryable = false }
+        };
+    }
+}
+
+/// <summary>
+/// Long-lived HTTP transport for provider calls. The shared instance pools connections across all
+/// <see cref="ProviderRouter"/> instances; per-call timeouts are applied with a linked token so the shared
+/// client's timeout never has to change. Test-injected handlers get a cached, non-owning client as well.
+/// </summary>
+public sealed class ProviderHttpClientFactory : IDisposable
+{
+    private readonly HttpClient _sharedClient;
+    private readonly ConditionalWeakTable<HttpMessageHandler, HttpClient> _injectedClients = new();
+    private int _disposed;
+
+    /// <summary>Process-wide transport shared by the default <see cref="ProviderRouter"/> constructor.</summary>
+    public static ProviderHttpClientFactory Shared { get; } = new();
+
+    public ProviderHttpClientFactory()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(2),
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+        };
+        _sharedClient = new HttpClient(handler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+    }
+
+    public HttpClient GetClient(HttpMessageHandler? handler)
+    {
+        if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(ProviderHttpClientFactory));
+        if (handler == null) return _sharedClient;
+        return _injectedClients.GetValue(handler, static h => new HttpClient(h, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan });
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _sharedClient.Dispose();
+    }
 }
 
 public static class ProviderKindsDisplay
@@ -18,29 +148,134 @@ public static class ProviderKindsDisplay
     public static string FromDisplay(string? value) => value != null && value.Contains("LibreTranslate", StringComparison.OrdinalIgnoreCase) ? ProviderKinds.LibreTranslate : ProviderKinds.OpenAiCompatible;
 }
 
-public class ProviderRouter
+public class ProviderRouter : IDisposable
 {
+    /// <summary>Maximum number of single-item fallback requests after a batch reply cannot be parsed.</summary>
+    public const int MaxSingleItemFallbacks = 8;
+
+    /// <summary>Maximum number of single-item fallback requests in flight at once.</summary>
+    public const int MaxSingleItemConcurrency = 4;
+
     private static readonly JsonSerializerOptions WireJson = new()
     {
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
+    private readonly ProviderHttpClientFactory _httpClients;
+    private readonly bool _ownsHttpClients;
+
+    public ProviderRouter() : this(ProviderHttpClientFactory.Shared, ownsHttpClients: false) { }
+
+    public ProviderRouter(ProviderHttpClientFactory httpClients)
+        : this(httpClients ?? throw new ArgumentNullException(nameof(httpClients)), ownsHttpClients: true) { }
+
+    private ProviderRouter(ProviderHttpClientFactory httpClients, bool ownsHttpClients)
+    {
+        _httpClients = httpClients;
+        _ownsHttpClients = ownsHttpClients;
+    }
+
+    public void Dispose()
+    {
+        if (_ownsHttpClients) _httpClients.Dispose();
+        GC.SuppressFinalize(this);
+    }
+
     /// <summary>Translate texts directly with the selected provider (no translation-memory lookup).</summary>
+    /// <remarks>
+    /// All HTTP, timeout, network and response-parsing failures are normalized to
+    /// <see cref="TranslationProviderException"/> with a stable <see cref="ProviderError.Code"/>.
+    /// Cancellation requested by the caller is re-thrown as <see cref="OperationCanceledException"/>.
+    /// </remarks>
     public virtual async Task<string[]> TranslateAsync(ProviderProfile profile, string from, string to, IReadOnlyList<string> texts,
         CancellationToken ct, HttpMessageHandler? handler = null)
     {
-        if (texts.Count == 0) return Array.Empty<string>();
-        if (string.IsNullOrWhiteSpace(profile.BaseUrl)) throw new TranslationProviderException("翻译途径没有填写 Base URL。");
-        return profile.Kind == ProviderKinds.LibreTranslate
-            ? await LibreTranslateAsync(profile, from, to, texts, ct, handler)
-            : await OpenAiCompatibleAsync(profile, from, to, texts, ct, handler);
+        if (texts == null || texts.Count == 0) return Array.Empty<string>();
+        ct.ThrowIfCancellationRequested();
+        if (profile == null) throw Fail(ProviderErrorCodes.InvalidConfig, "没有可用的翻译途径。");
+        if (string.IsNullOrWhiteSpace(profile.BaseUrl)) throw Fail(ProviderErrorCodes.InvalidConfig, "翻译途径没有填写 Base URL。");
+
+        int timeoutSeconds = EffectiveTimeoutSeconds(profile);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        CancellationToken requestToken = timeoutCts.Token;
+        try
+        {
+            return profile.Kind == ProviderKinds.LibreTranslate
+                ? await LibreTranslateAsync(profile, from, to, texts, requestToken, ct, handler)
+                : await OpenAiCompatibleAsync(profile, from, to, texts, requestToken, ct, handler);
+        }
+        catch (TranslationProviderException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The caller aborted: keep cancellation semantics for the bridge (499, no error state).
+            throw;
+        }
+        catch (OperationCanceledException ex)
+        {
+            throw TimeoutError(timeoutSeconds, ex);
+        }
+        catch (TimeoutException ex)
+        {
+            throw TimeoutError(timeoutSeconds, ex);
+        }
+        catch (HttpRequestException ex) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException("翻译请求已取消。", ex, ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw Fail(ProviderErrorCodes.Network, "无法连接翻译服务：" + Short(ex.Message, 240), retryable: true, ex);
+        }
+        catch (SocketException ex)
+        {
+            throw Fail(ProviderErrorCodes.Network, "无法连接翻译服务：" + Short(ex.Message, 240), retryable: true, ex);
+        }
+        catch (IOException ex)
+        {
+            throw Fail(ProviderErrorCodes.Network, "读取翻译服务响应失败：" + Short(ex.Message, 240), retryable: true, ex);
+        }
+        catch (JsonException ex)
+        {
+            throw Fail(ProviderErrorCodes.InvalidResponse, "无法解析翻译服务响应：" + Short(ex.Message, 240), retryable: false, ex);
+        }
+        catch (UriFormatException ex)
+        {
+            throw Fail(ProviderErrorCodes.InvalidConfig, "翻译途径的 Base URL 格式无效：" + Short(ex.Message, 200), retryable: false, ex);
+        }
+        catch (Exception ex)
+        {
+            throw Fail(ProviderErrorCodes.Unknown, "翻译提供方调用失败：" + Short(ex.Message, 240), retryable: false, ex);
+        }
     }
 
-    private static HttpClient MakeClient(ProviderProfile profile, HttpMessageHandler? handler)
+    private static int EffectiveTimeoutSeconds(ProviderProfile profile)
+        => Math.Clamp(profile.TimeoutSeconds <= 0 ? 120 : profile.TimeoutSeconds, 5, 900);
+
+    private static TranslationProviderException Fail(string code, string message, bool retryable = false, Exception? inner = null, int? httpStatus = null)
+        => new(new ProviderError { Code = code, UserMessage = message, Retryable = retryable, HttpStatus = httpStatus }, inner);
+
+    private static TranslationProviderException TimeoutError(int timeoutSeconds, Exception inner)
+        => Fail(ProviderErrorCodes.Timeout, $"翻译服务请求超时（超过 {timeoutSeconds} 秒）。", retryable: true, inner);
+
+    private static TranslationProviderException HttpStatusError(HttpStatusCode status, string responseText, string? secret, string label = "翻译服务")
     {
-        var client = handler == null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-        client.Timeout = TimeSpan.FromSeconds(Math.Clamp(profile.TimeoutSeconds <= 0 ? 120 : profile.TimeoutSeconds, 5, 900));
-        return client;
+        int code = (int)status;
+        bool retryable = code == 408 || code == 429 || code >= 500;
+        string detail = Redact(Snippet(responseText, 300), secret);
+        string message = string.IsNullOrWhiteSpace(detail)
+            ? $"{label}返回 HTTP {code}。"
+            : $"{label}返回 HTTP {code}：{detail}";
+        return Fail(ProviderErrorCodes.HttpError, message, retryable, httpStatus: code);
+    }
+
+    private static string Redact(string text, string? secret)
+    {
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(secret)) return text;
+        return text.Replace(secret, "***", StringComparison.Ordinal);
     }
 
     private static string EndpointForOpenAi(string baseUrl)
@@ -72,10 +307,12 @@ public class ProviderRouter
         "Preserve numbering, line breaks, punctuation style, rich-text tags and any protected tokens of the form ⟦N⟧ exactly; never translate or remove those tokens.";
 
     private async Task<string[]> OpenAiCompatibleAsync(ProviderProfile profile, string from, string to, IReadOnlyList<string> texts,
-        CancellationToken ct, HttpMessageHandler? handler)
+        CancellationToken requestToken, CancellationToken callerToken, HttpMessageHandler? handler)
     {
-        if (string.IsNullOrWhiteSpace(profile.Model)) throw new TranslationProviderException("OpenAI 兼容途径没有填写模型名。");
-        using var client = MakeClient(profile, handler);
+        if (string.IsNullOrWhiteSpace(profile.Model))
+            throw Fail(ProviderErrorCodes.InvalidConfig, "OpenAI 兼容途径没有填写模型名。");
+
+        HttpClient client = _httpClients.GetClient(handler);
         string endpoint = EndpointForOpenAi(profile.BaseUrl);
         string apiKey = Security.Unprotect(profile.ApiKeyProtected);
         string system = BuildSystemPrompt(from, to);
@@ -94,31 +331,31 @@ public class ProviderRouter
         string? lastError = null;
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            ct.ThrowIfCancellationRequested();
+            requestToken.ThrowIfCancellationRequested();
             string body = JsonSerializer.Serialize(request, WireJson);
             using var message = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             };
             if (!string.IsNullOrEmpty(apiKey)) message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-            using HttpResponseMessage response = await SendWithRetryAsync(client, message, ct);
-            string responseText = await response.Content.ReadAsStringAsync(ct);
+            using HttpResponseMessage response = await SendWithRetryAsync(client, message, requestToken, callerToken);
+            string responseText = await response.Content.ReadAsStringAsync(requestToken);
             if (!response.IsSuccessStatusCode)
             {
-                throw new TranslationProviderException($"翻译服务返回 HTTP {(int)response.StatusCode}：{Snippet(responseText, 500)}");
+                throw HttpStatusError(response.StatusCode, responseText, apiKey);
             }
             string content;
             try
             {
                 using var doc = JsonDocument.Parse(responseText);
                 if (!doc.RootElement.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
-                    throw new TranslationProviderException("OpenAI 兼容服务响应中没有 choices。");
+                    throw Fail(ProviderErrorCodes.InvalidResponse, "OpenAI 兼容服务响应中没有 choices。");
                 var messageEl = choices[0].GetProperty("message");
                 content = ExtractContent(messageEl);
             }
             catch (Exception ex) when (ex is not TranslationProviderException and not OperationCanceledException)
             {
-                throw new TranslationProviderException("无法解析 OpenAI 兼容服务响应：" + ex.Message, ex);
+                throw Fail(ProviderErrorCodes.InvalidResponse, "无法解析 OpenAI 兼容服务响应：" + ex.Message, retryable: false, ex);
             }
 
             if (TryParseArray(content, input.Length, out var parsed))
@@ -142,23 +379,48 @@ public class ProviderRouter
                 };
             }
         }
-        // Some local models do not follow array-output instructions reliably. Fall back to one item at a time.
+        // Some local models do not follow array-output instructions reliably. Fall back to one item at a
+        // time, but only within a bounded budget so a misbehaving model cannot cause N unbounded requests.
         if (input.Length > 1)
         {
-            var singles = new List<string>();
-            for (int i = 0; i < input.Length; i++)
+            if (input.Length > MaxSingleItemFallbacks)
             {
-                ct.ThrowIfCancellationRequested();
-                singles.Add(await OpenAiSingleAsync(profile, from, to, input[i], ct, handler));
+                throw Fail(ProviderErrorCodes.FallbackLimit,
+                    $"模型没有返回可解析的批量译文，且本批 {input.Length} 条超过逐条回退上限 {MaxSingleItemFallbacks} 条。请减少单次翻译条数后重试。");
             }
-            return singles.ToArray();
+            return await TranslateSinglesBoundedAsync(profile, from, to, input, client, requestToken, callerToken);
         }
-        throw new TranslationProviderException($"无法让模型返回可解析的译文数组：{lastError}");
+        throw Fail(ProviderErrorCodes.BatchFailed, $"无法让模型返回可解析的译文数组：{lastError}");
     }
 
-    private async Task<string> OpenAiSingleAsync(ProviderProfile profile, string from, string to, string text, CancellationToken ct, HttpMessageHandler? handler)
+    private async Task<string[]> TranslateSinglesBoundedAsync(ProviderProfile profile, string from, string to, string[] input,
+        HttpClient client, CancellationToken requestToken, CancellationToken callerToken)
     {
-        using var client = MakeClient(profile, handler);
+        var results = new string[input.Length];
+        int concurrency = Math.Min(MaxSingleItemConcurrency, input.Length);
+        for (int offset = 0; offset < input.Length; offset += concurrency)
+        {
+            int count = Math.Min(concurrency, input.Length - offset);
+            if (count == 1)
+            {
+                results[offset] = await OpenAiSingleAsync(profile, from, to, input[offset], client, requestToken, callerToken);
+                continue;
+            }
+            var tasks = new Task<string>[count];
+            for (int i = 0; i < count; i++)
+            {
+                int index = offset + i;
+                tasks[i] = OpenAiSingleAsync(profile, from, to, input[index], client, requestToken, callerToken);
+            }
+            string[] chunk = await Task.WhenAll(tasks);
+            Array.Copy(chunk, 0, results, offset, count);
+        }
+        return results;
+    }
+
+    private async Task<string> OpenAiSingleAsync(ProviderProfile profile, string from, string to, string text,
+        HttpClient client, CancellationToken requestToken, CancellationToken callerToken)
+    {
         string apiKey = Security.Unprotect(profile.ApiKeyProtected);
         var request = new
         {
@@ -176,18 +438,34 @@ public class ProviderRouter
             Content = new StringContent(JsonSerializer.Serialize(request, WireJson), Encoding.UTF8, "application/json")
         };
         if (!string.IsNullOrEmpty(apiKey)) message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-        using var response = await SendWithRetryAsync(client, message, ct);
-        string responseText = await response.Content.ReadAsStringAsync(ct);
-        if (!response.IsSuccessStatusCode) throw new TranslationProviderException($"翻译服务返回 HTTP {(int)response.StatusCode}：{Snippet(responseText, 300)}");
-        using var doc = JsonDocument.Parse(responseText);
-        string content = ExtractContent(doc.RootElement.GetProperty("choices")[0].GetProperty("message"));
+        using HttpResponseMessage response = await SendWithRetryAsync(client, message, requestToken, callerToken);
+        string responseText = await response.Content.ReadAsStringAsync(requestToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw HttpStatusError(response.StatusCode, responseText, apiKey);
+        }
+
+        string content;
+        try
+        {
+            using var doc = JsonDocument.Parse(responseText);
+            if (!doc.RootElement.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
+                throw Fail(ProviderErrorCodes.InvalidResponse, "OpenAI 兼容服务响应中没有 choices。");
+            content = ExtractContent(choices[0].GetProperty("message"));
+        }
+        catch (Exception ex) when (ex is not TranslationProviderException and not OperationCanceledException)
+        {
+            throw Fail(ProviderErrorCodes.InvalidResponse, "无法解析 OpenAI 兼容服务响应：" + ex.Message, retryable: false, ex);
+        }
+
         if (TryParseArray(content, 1, out var arr)) return arr[0];
         string trimmed = content.Trim();
         if (trimmed.Length >= 2 && trimmed[0] == '"' && trimmed[^1] == '"')
         {
             try { trimmed = JsonSerializer.Deserialize<string>(trimmed) ?? trimmed; } catch { }
         }
-        if (trimmed.Length == 0 || trimmed.StartsWith('[') || trimmed.StartsWith('{')) throw new TranslationProviderException("模型返回了无法解析的译文格式。");
+        if (trimmed.Length == 0 || trimmed.StartsWith('[') || trimmed.StartsWith('{'))
+            throw Fail(ProviderErrorCodes.InvalidResponse, "模型返回了无法解析的译文格式。");
         return trimmed;
     }
 
@@ -232,61 +510,75 @@ public class ProviderRouter
     }
 
     private async Task<string[]> LibreTranslateAsync(ProviderProfile profile, string from, string to, IReadOnlyList<string> texts,
-        CancellationToken ct, HttpMessageHandler? handler)
+        CancellationToken requestToken, CancellationToken callerToken, HttpMessageHandler? handler)
     {
-        using var client = MakeClient(profile, handler);
+        HttpClient client = _httpClients.GetClient(handler);
         string endpoint = profile.BaseUrl.Trim().TrimEnd('/') + "/translate";
         string key = Security.Unprotect(profile.ApiKeyProtected);
         var payload = new Dictionary<string, object?> { ["q"] = texts.ToArray(), ["source"] = from, ["target"] = to, ["format"] = "text" };
         if (!string.IsNullOrEmpty(key)) payload["api_key"] = key;
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            ct.ThrowIfCancellationRequested();
+            requestToken.ThrowIfCancellationRequested();
             using var req = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {
                 Content = new StringContent(JsonSerializer.Serialize(payload, WireJson), Encoding.UTF8, "application/json")
             };
-            using var response = await SendWithRetryAsync(client, req, ct);
-            string responseText = await response.Content.ReadAsStringAsync(ct);
-            if (!response.IsSuccessStatusCode) throw new TranslationProviderException($"LibreTranslate 返回 HTTP {(int)response.StatusCode}：{Snippet(responseText, 300)}");
+            using var response = await SendWithRetryAsync(client, req, requestToken, callerToken);
+            string responseText = await response.Content.ReadAsStringAsync(requestToken);
+            if (!response.IsSuccessStatusCode) throw HttpStatusError(response.StatusCode, responseText, key, "LibreTranslate ");
             try
             {
                 using var doc = JsonDocument.Parse(responseText);
-                if (!doc.RootElement.TryGetProperty("translatedText", out var translated)) throw new TranslationProviderException("LibreTranslate 响应缺少 translatedText。");
+                if (!doc.RootElement.TryGetProperty("translatedText", out var translated))
+                    throw Fail(ProviderErrorCodes.InvalidResponse, "LibreTranslate 响应缺少 translatedText。");
                 string[] arr;
                 if (translated.ValueKind == JsonValueKind.String && texts.Count == 1) arr = new[] { translated.GetString() ?? "" };
                 else if (translated.ValueKind == JsonValueKind.Array) arr = translated.EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
-                else throw new TranslationProviderException("LibreTranslate translatedText 格式不符合预期。");
+                else throw Fail(ProviderErrorCodes.InvalidResponse, "LibreTranslate translatedText 格式不符合预期。");
                 if (arr.Length == texts.Count && arr.All(x => !string.IsNullOrEmpty(x))) return arr;
             }
-            catch (JsonException ex) { throw new TranslationProviderException("无法解析 LibreTranslate 响应：" + ex.Message, ex); }
+            catch (Exception ex) when (ex is not TranslationProviderException and not OperationCanceledException)
+            {
+                throw Fail(ProviderErrorCodes.InvalidResponse, "无法解析 LibreTranslate 响应：" + ex.Message, retryable: false, ex);
+            }
         }
-        throw new TranslationProviderException("LibreTranslate 没有返回完整的译文数组。");
+        throw Fail(ProviderErrorCodes.InvalidResponse, "LibreTranslate 没有返回完整的译文数组。");
     }
 
-    private static async Task<HttpResponseMessage> SendWithRetryAsync(HttpClient client, HttpRequestMessage original, CancellationToken ct)
+    private static async Task<HttpResponseMessage> SendWithRetryAsync(HttpClient client, HttpRequestMessage original, CancellationToken requestToken, CancellationToken callerToken)
     {
+        const int maxAttempts = 3;
         // Recreate the request for each retry because HttpRequestMessage cannot be sent twice.
         for (int attempt = 0; ; attempt++)
         {
-            HttpRequestMessage request = attempt == 0 ? original : await CloneRequestAsync(original, ct);
-            HttpResponseMessage response;
+            requestToken.ThrowIfCancellationRequested();
+            HttpRequestMessage request = attempt == 0 ? original : await CloneRequestAsync(original, requestToken);
             try
             {
-                response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+                HttpResponseMessage response;
+                try
+                {
+                    response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken);
+                }
+                catch (HttpRequestException) when (attempt < maxAttempts - 1 && !callerToken.IsCancellationRequested)
+                {
+                    await Task.Delay(400 * (attempt + 1), requestToken);
+                    continue;
+                }
+                if (((int)response.StatusCode == 429 || (int)response.StatusCode >= 500) && attempt < maxAttempts - 1)
+                {
+                    response.Dispose();
+                    await Task.Delay(500 * (attempt + 1), requestToken);
+                    continue;
+                }
+                return response;
             }
-            catch (HttpRequestException) when (attempt < 2)
+            finally
             {
-                await Task.Delay(400 * (attempt + 1), ct);
-                continue;
+                // Clones are owned here; the original is owned (and disposed) by the calling provider method.
+                if (!ReferenceEquals(request, original)) request.Dispose();
             }
-            if (((int)response.StatusCode == 429 || (int)response.StatusCode >= 500) && attempt < 2)
-            {
-                response.Dispose();
-                await Task.Delay(500 * (attempt + 1), ct);
-                continue;
-            }
-            return response;
         }
     }
 
@@ -304,4 +596,10 @@ public class ProviderRouter
     }
 
     private static string Snippet(string text, int max) => text.Length <= max ? text : text[..max];
+
+    private static string Short(string? text, int max)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        return text.Length <= max ? text : text[..max];
+    }
 }

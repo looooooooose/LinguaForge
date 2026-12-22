@@ -123,4 +123,155 @@ public sealed class LocalBridgeTests
         Assert.Equal("原始:こんにちは 世界", await cached.Content.ReadAsStringAsync());
         Assert.Equal(1, router.Calls);
     }
+
+    [Theory]
+    [InlineData("timeout", ProviderErrorCodes.Timeout, true)]
+    [InlineData("malformed", ProviderErrorCodes.InvalidResponse, false)]
+    [InlineData("http400", ProviderErrorCodes.HttpError, false)]
+    public async Task ProviderFailures_MapTo502WithStableCode_InsteadOf500(string kind, string expectedCode, bool expectedRetryable)
+    {
+        using var temp = new TempDir();
+        var settings = new SettingsStore(temp.Path);
+        settings.Value.Port = FreeLoopbackPort();
+        settings.Save();
+        var memory = new TranslationStore(temp.Path);
+        var glossary = new GlossaryStore(temp.Path);
+        using HttpMessageHandler handler = kind switch
+        {
+            "timeout" => new StubProviderHandler((_, _) => Task.FromException<HttpResponseMessage>(new TaskCanceledException("simulated timeout"))),
+            "malformed" => new StubProviderHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{not-json", Encoding.UTF8, "application/json")
+            })),
+            _ => new StubProviderHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("bad request", Encoding.UTF8, "text/plain")
+            }))
+        };
+        var coordinator = new TranslationCoordinator(settings, memory, glossary, new HandlerRouter(handler));
+        await using var bridge = new LocalBridge(settings, coordinator);
+        await bridge.StartAsync();
+        using var client = new HttpClient();
+        string url = $"http://127.0.0.1:{settings.Value.Port}/api/xunity/g1/translate";
+
+        using var response = await client.PostAsync(url, JsonBody(new
+        {
+            from = "ja", to = "zh-CN", texts = new[] { "こんにちは" }, token = settings.Value.ApiToken
+        }));
+        string body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        using var doc = JsonDocument.Parse(body);
+        Assert.Equal(expectedCode, doc.RootElement.GetProperty("code").GetString());
+        Assert.Equal(expectedRetryable, doc.RootElement.GetProperty("retryable").GetBoolean());
+        Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("error").GetString()));
+        Assert.Equal(expectedCode, Assert.Single(response.Headers.GetValues("X-Provider-Error-Code")));
+        Assert.Equal(0, memory.Count);
+        Assert.Contains("翻译失败", bridge.LastMessage);
+    }
+
+    [Fact]
+    public async Task XunityV1_ProviderFailure_Returns502PlainTextWithStableCode()
+    {
+        using var temp = new TempDir();
+        var settings = new SettingsStore(temp.Path);
+        settings.Value.Port = FreeLoopbackPort();
+        settings.Save();
+        var memory = new TranslationStore(temp.Path);
+        var glossary = new GlossaryStore(temp.Path);
+        using var handler = new StubProviderHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{not-json", Encoding.UTF8, "application/json")
+        }));
+        var coordinator = new TranslationCoordinator(settings, memory, glossary, new HandlerRouter(handler));
+        await using var bridge = new LocalBridge(settings, coordinator);
+        await bridge.StartAsync();
+        using var client = new HttpClient();
+        string escaped = Uri.EscapeDataString("こんにちは");
+        string url = $"http://127.0.0.1:{settings.Value.Port}/api/xunity/g7/translate/v1/{settings.Value.ApiToken}?from=ja&to=zh-CN&text={escaped}";
+
+        using var response = await client.GetAsync(url);
+        string body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Equal("text/plain", response.Content.Headers.ContentType?.MediaType);
+        Assert.StartsWith("error: ", body);
+        Assert.Contains("code=invalid_response", body);
+        Assert.Equal(ProviderErrorCodes.InvalidResponse, Assert.Single(response.Headers.GetValues("X-Provider-Error-Code")));
+        Assert.Equal(0, memory.Count);
+    }
+
+    [Fact]
+    public async Task CustomRouterTimeout_AlsoMapsTo502Timeout()
+    {
+        using var temp = new TempDir();
+        var settings = new SettingsStore(temp.Path);
+        settings.Value.Port = FreeLoopbackPort();
+        settings.Save();
+        var memory = new TranslationStore(temp.Path);
+        var glossary = new GlossaryStore(temp.Path);
+        var router = new FakeRouter { Handler = (_, _, _, _) => throw new TaskCanceledException("simulated timeout") };
+        var coordinator = new TranslationCoordinator(settings, memory, glossary, router);
+        await using var bridge = new LocalBridge(settings, coordinator);
+        await bridge.StartAsync();
+        using var client = new HttpClient();
+        string url = $"http://127.0.0.1:{settings.Value.Port}/api/xunity/g1/translate";
+
+        using var response = await client.PostAsync(url, JsonBody(new
+        {
+            from = "ja", to = "zh-CN", texts = new[] { "こんにちは" }, token = settings.Value.ApiToken
+        }));
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Equal(ProviderErrorCodes.Timeout, doc.RootElement.GetProperty("code").GetString());
+        Assert.True(doc.RootElement.GetProperty("retryable").GetBoolean());
+        Assert.Equal(0, memory.Count);
+    }
+
+    [Fact]
+    public async Task UnexpectedRouterException_StillReturns500InternalError()
+    {
+        using var temp = new TempDir();
+        var settings = new SettingsStore(temp.Path);
+        settings.Value.Port = FreeLoopbackPort();
+        settings.Save();
+        var memory = new TranslationStore(temp.Path);
+        var glossary = new GlossaryStore(temp.Path);
+        var router = new FakeRouter { Handler = (_, _, _, _) => throw new InvalidOperationException("boom") };
+        var coordinator = new TranslationCoordinator(settings, memory, glossary, router);
+        await using var bridge = new LocalBridge(settings, coordinator);
+        await bridge.StartAsync();
+        using var client = new HttpClient();
+        string url = $"http://127.0.0.1:{settings.Value.Port}/api/xunity/g1/translate";
+
+        using var response = await client.PostAsync(url, JsonBody(new
+        {
+            from = "ja", to = "zh-CN", texts = new[] { "こんにちは" }, token = settings.Value.ApiToken
+        }));
+        string body = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Contains("boom", body);
+        Assert.Contains("内部错误", bridge.LastMessage);
+    }
+
+    private sealed class HandlerRouter : ProviderRouter
+    {
+        private readonly HttpMessageHandler _handler;
+        public HandlerRouter(HttpMessageHandler handler) => _handler = handler;
+
+        public override Task<string[]> TranslateAsync(ProviderProfile profile, string from, string to, IReadOnlyList<string> texts,
+            CancellationToken ct, HttpMessageHandler? handler = null)
+            => base.TranslateAsync(profile, from, to, texts, ct, _handler);
+    }
+
+    private sealed class StubProviderHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _responder;
+        public StubProviderHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> responder) => _responder = responder;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => _responder(request, cancellationToken);
+    }
 }

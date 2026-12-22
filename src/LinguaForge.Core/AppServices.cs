@@ -9,6 +9,8 @@ public sealed class AppServices : IAsyncDisposable
     public TranslationStore Memory { get; }
     public GlossaryStore Glossary { get; }
     public InstallRegistry Installs { get; }
+    public GameLibraryStore GameLibrary { get; }
+    public GameWorkflowService Workflow { get; }
     public ProviderRouter Router { get; }
     public TranslationCoordinator Coordinator { get; }
     public LocalBridge Bridge { get; }
@@ -21,9 +23,11 @@ public sealed class AppServices : IAsyncDisposable
         Memory = new TranslationStore(dataDir);
         Glossary = new GlossaryStore(dataDir);
         Installs = new InstallRegistry(dataDir);
+        GameLibrary = new GameLibraryStore(dataDir);
         Router = new ProviderRouter();
         Coordinator = new TranslationCoordinator(SettingsStore, Memory, Glossary, Router);
         Bridge = new LocalBridge(SettingsStore, Coordinator);
+        Workflow = new GameWorkflowService(this, GameLibrary);
     }
 
     public static AppServices Create(string? dataDir = null)

@@ -20,6 +20,15 @@ public partial class App : Application
         try
         {
             _services = AppServices.Create(dataDir);
+            // If a previous install/update was interrupted by a crash or forced exit,
+            // restore the affected game from its durable journal before showing the UI.
+            try { UnityInstaller.RecoverPendingTransactions(_services.Installs, dataDir: _services.DataDir); }
+            catch (Exception ex)
+            {
+                MessageBox.Show("检测到未完成的安装事务，但暂时无法自动恢复：\n" + ex.Message +
+                                "\n\n请保留游戏目录，重新启动 LinguaForge 或稍后重试。", "LinguaForge",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
         catch (Exception ex)
         {

@@ -29,50 +29,230 @@
         </Border>
 
         <TabControl Grid.Row="1" x:Name="MainTabs" Margin="16,12,16,8" Background="Transparent" BorderThickness="0">
-            <TabItem Header="概览">
+            <!-- ============================ 工作台（默认页） ============================ -->
+            <TabItem x:Name="WorkbenchTab" Header="工作台">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="20">
-                        <TextBlock Style="{StaticResource SectionTitle}" Text="基础工作台已就绪"/>
-                        <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="14" Margin="0,0,0,14"
-                                   Text="灵译把 Unity 运行时文本替换、翻译记忆与术语表、可选模型提供方和 OCR 实时翻译拆成可独立验证的模块。下面显示当前环境状态与建议的起步顺序。"/>
-                        <UniformGrid Columns="3" Margin="0,0,0,16">
-                            <Border Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,10,0">
-                                <StackPanel>
-                                    <TextBlock Text="本地翻译桥" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
-                                    <TextBlock x:Name="OverviewBridgeText" FontSize="21" FontWeight="SemiBold" Margin="0,6,0,4" Text="未启动"/>
-                                    <TextBlock Text="只监听本机 127.0.0.1，供 XUnity 调用。" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
-                                </StackPanel>
-                            </Border>
-                            <Border Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,10,0">
-                                <StackPanel>
-                                    <TextBlock Text="翻译记忆" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
-                                    <TextBlock x:Name="OverviewMemoryText" FontSize="21" FontWeight="SemiBold" Margin="0,6,0,4" Text="0 条"/>
-                                    <TextBlock Text="命中缓存后不重复调用模型，可人工编辑。" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"/>
-                                </StackPanel>
-                            </Border>
-                            <Border Background="White" BorderBrush="#FFD0D5DD" BorderThickness="1" CornerRadius="8" Padding="16">
-                                <StackPanel>
-                                    <TextBlock Text="当前翻译途径" Foreground="{StaticResource MutedBrush}" FontSize="12"/>
-                                    <TextBlock x:Name="OverviewProviderText" FontSize="18" FontWeight="SemiBold" Margin="0,6,0,4" Text="未配置" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock x:Name="OverviewDirectionText" Text="ja → zh-CN" Foreground="{StaticResource MutedBrush}"/>
-                                </StackPanel>
-                            </Border>
-                        </UniformGrid>
-                        <Border Background="#FFF0FDFA" BorderBrush="#FF99F6E4" BorderThickness="1" CornerRadius="8" Padding="16">
+                    <StackPanel Margin="24,20,24,24" MaxWidth="1120" HorizontalAlignment="Left">
+                        <!-- 欢迎标题 -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
                             <StackPanel>
-                                <TextBlock Text="建议起步顺序" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,6"/>
-                                <TextBlock Text="1. 在「翻译途径」选择本地 Qwen（或填写远程 OpenAI 兼容 API），点击「测试当前途径」确认能译。" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                                <TextBlock Text="2. 在「Unity 注入」选择游戏副本目录并分析；安装器会先备份再写入开源运行库。" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                                <TextBlock Text="3. 游戏产生译文后，在「翻译记忆」与「术语表」中修订和固化译法。" TextWrapping="Wrap"/>
+                                <TextBlock Text="把游戏拖进来，一键汉化并启动" FontSize="27" FontWeight="Bold" Foreground="{StaticResource InkBrush}"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="14" Margin="0,8,0,0"
+                                           Text="灵译会先识别引擎与运行库，备份原文件，再部署 XUnity 并启动游戏。第一次使用建议选择游戏副本；全程只在本机运行。"/>
+                            </StackPanel>
+                            <Border Grid.Column="1" VerticalAlignment="Top" Background="#FFF0FDFA" BorderBrush="#FF99F6E4" BorderThickness="1" CornerRadius="14" Padding="12,7" Margin="16,2,0,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="●" Foreground="{StaticResource AccentBrush}" FontSize="12" VerticalAlignment="Center"/>
+                                    <TextBlock Text=" 本地优先 · 数据不出本机" Foreground="{StaticResource AccentBrush}" FontSize="12" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- 旧概览精简：环境状态 -->
+                        <Border Style="{StaticResource CardBorder}" Margin="0,16,0,0" Padding="14,11">
+                            <DockPanel LastChildFill="True">
+                                <Button DockPanel.Dock="Right" Content="配置翻译途径 →" Click="HomeOpenProviders_Click" VerticalAlignment="Center"/>
+                                <WrapPanel VerticalAlignment="Center">
+                                    <StackPanel Margin="0,0,26,0">
+                                        <TextBlock Style="{StaticResource CaptionText}" Text="本地翻译桥"/>
+                                        <TextBlock x:Name="OverviewBridgeText" FontSize="14" FontWeight="SemiBold" Margin="0,2,0,0" Text="未启动"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,26,0">
+                                        <TextBlock Style="{StaticResource CaptionText}" Text="当前翻译途径"/>
+                                        <TextBlock x:Name="OverviewProviderText" FontSize="14" FontWeight="SemiBold" Margin="0,2,0,0" Text="未配置" MaxWidth="280" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,26,0">
+                                        <TextBlock Style="{StaticResource CaptionText}" Text="语言方向"/>
+                                        <TextBlock x:Name="OverviewDirectionText" FontSize="14" FontWeight="SemiBold" Margin="0,2,0,0" Text="ja → zh-CN"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,26,0">
+                                        <TextBlock Style="{StaticResource CaptionText}" Text="翻译记忆"/>
+                                        <TextBlock x:Name="OverviewMemoryText" FontSize="14" FontWeight="SemiBold" Margin="0,2,0,0" Text="0 条"/>
+                                    </StackPanel>
+                                </WrapPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- 拖放区 -->
+                        <Border x:Name="HomeDropZone" Margin="0,14,0,0" Padding="22,18" CornerRadius="12"
+                                Background="#FFF6FEFC" BorderBrush="#FF99F6E4" BorderThickness="2"
+                                AllowDrop="True"
+                                DragEnter="HomeDropZone_DragEnter" DragOver="HomeDropZone_DragOver"
+                                DragLeave="HomeDropZone_DragLeave" Drop="HomeDropZone_Drop">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="＋" FontSize="32" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center"/>
+                                <TextBlock Text="把游戏 EXE 或游戏文件夹拖到这里" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,0"/>
+                                <TextBlock Text="拖入后只做只读分析，不会写入游戏目录；确认后才会备份并安装。" Foreground="{StaticResource MutedBrush}" FontSize="12" HorizontalAlignment="Center" Margin="0,5,0,10" TextWrapping="Wrap"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Button x:Name="HomeChooseExeButton" Content="选择游戏 EXE…" Style="{StaticResource PrimaryButton}" Click="HomeChooseExe_Click"/>
+                                    <Button x:Name="HomeChooseFolderButton" Content="选择游戏文件夹…" Click="HomeChooseFolder_Click"/>
+                                </StackPanel>
+                                <TextBlock x:Name="HomeDropHintText" Text="支持 .exe 与文件夹 · 建议先对游戏副本操作" Foreground="{StaticResource MutedBrush}" FontSize="12" HorizontalAlignment="Center" Margin="0,10,0,0" TextWrapping="Wrap" TextAlignment="Center"/>
                             </StackPanel>
                         </Border>
-                        <TextBlock Margin="0,16,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" FontSize="12"
-                                   Text="安全提示：仅对你有权修改且允许 Mod 的 Unity 游戏（建议先复制游戏副本）使用注入；在线竞技游戏或带反作弊的游戏可能禁止注入。"/>
+
+                        <!-- 分析结果与一键动作 -->
+                        <Border x:Name="HomeInspectCard" Style="{StaticResource CardBorder}" Margin="0,14,0,0" Visibility="Collapsed">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock x:Name="HomeInspectTitleText" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="HomeInspectPathText" Style="{StaticResource CaptionText}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <Button x:Name="HomeReinspectButton" Grid.Column="1" Content="重新分析" VerticalAlignment="Top" Margin="12,0,0,0" Click="HomeReinspect_Click"/>
+                                </Grid>
+
+                                <UniformGrid Columns="4" Margin="0,12,0,0">
+                                    <Border Background="#FFF8FAFC" BorderBrush="#FFE4E7EC" BorderThickness="1" CornerRadius="7" Padding="10,8" Margin="0,0,8,0">
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource CaptionText}" Text="引擎"/>
+                                            <TextBlock x:Name="HomeEngineValueText" FontSize="13" FontWeight="SemiBold" Margin="0,3,0,0" Text="—" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="#FFF8FAFC" BorderBrush="#FFE4E7EC" BorderThickness="1" CornerRadius="7" Padding="10,8" Margin="0,0,8,0">
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource CaptionText}" Text="后端 / 架构"/>
+                                            <TextBlock x:Name="HomeBackendValueText" FontSize="13" FontWeight="SemiBold" Margin="0,3,0,0" Text="—" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="#FFF8FAFC" BorderBrush="#FFE4E7EC" BorderThickness="1" CornerRadius="7" Padding="10,8" Margin="0,0,8,0">
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource CaptionText}" Text="运行库"/>
+                                            <TextBlock x:Name="HomeRuntimeValueText" FontSize="13" FontWeight="SemiBold" Margin="0,3,0,0" Text="—" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="#FFF8FAFC" BorderBrush="#FFE4E7EC" BorderThickness="1" CornerRadius="7" Padding="10,8">
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource CaptionText}" Text="已有加载器"/>
+                                            <TextBlock x:Name="HomeLoaderValueText" FontSize="13" FontWeight="SemiBold" Margin="0,3,0,0" Text="—" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </Border>
+                                </UniformGrid>
+
+                                <TextBlock x:Name="HomeInspectGuidanceText" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="{StaticResource InkBrush}" FontSize="13"/>
+
+                                <Border x:Name="HomeExistingLoaderPanel" Visibility="Collapsed" Background="#FFFFF7ED" BorderBrush="#FFFDB022" BorderThickness="1" CornerRadius="7" Padding="10,8" Margin="0,10,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="检测到已有加载器（BepInEx / Doorstop / winhttp）" FontWeight="SemiBold" Foreground="#FFB54708"/>
+                                        <TextBlock TextWrapping="Wrap" Foreground="#FFB54708" FontSize="12" Margin="0,2,0,0"
+                                                   Text="继续会覆盖这些文件；灵译会先备份被覆盖的原文件，但与其他 Mod 的兼容性需要你自行确认。"/>
+                                        <CheckBox x:Name="HomeAllowOverwriteCheckBox" Content="我已知晓风险，并确认允许覆盖已有加载器（会先备份）" Foreground="#FF93370D" Margin="0,6,0,0"
+                                                  Checked="HomeAllowOverwriteCheckBox_Changed" Unchecked="HomeAllowOverwriteCheckBox_Changed"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <Button x:Name="HomeOneClickButton" Content="一键汉化并启动" Style="{StaticResource PrimaryLargeButton}" Click="HomeOneClick_Click" IsEnabled="False"/>
+                                    <Button x:Name="HomeOpenOcrButton" Content="改用 OCR 实时翻译 →" Click="HomeOpenOcr_Click"/>
+                                    <Button x:Name="HomeOpenRuntimeFolderButton" Content="打开运行库目录" Click="HomeOpenRuntimeFolder_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="HomeOpenUnityButton" Content="在 Unity 注入页查看" Click="HomeOpenUnity_Click"/>
+                                </StackPanel>
+
+                                <Border x:Name="HomeProgressPanel" Visibility="Collapsed" Background="#FFF0FDFA" BorderBrush="#FF99F6E4" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,10,0,0">
+                                    <StackPanel>
+                                        <ProgressBar x:Name="HomeProgressBar" Height="4" IsIndeterminate="True" Foreground="{StaticResource AccentBrush}" Background="#FFD5EDE9" BorderThickness="0" Margin="0,0,0,8"/>
+                                        <TextBlock x:Name="HomeProgressText" TextWrapping="Wrap" Foreground="{StaticResource InkBrush}" Text="正在准备…"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border x:Name="HomeOutcomePanel" Visibility="Collapsed" CornerRadius="8" BorderThickness="1" Padding="12,10" Margin="0,10,0,0">
+                                    <StackPanel>
+                                        <TextBlock x:Name="HomeOutcomeTitleText" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="HomeOutcomeText" TextWrapping="Wrap" Margin="0,3,0,0" FontSize="13"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 最近游戏库 -->
+                        <Grid Margin="0,22,0,0">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="最近游戏" FontSize="20" FontWeight="SemiBold"/>
+                                <Border Background="#FFE0F2EF" CornerRadius="9" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="HomeLibraryCountText" Text="0 个" Foreground="{StaticResource AccentBrush}" FontSize="11"/>
+                                </Border>
+                            </StackPanel>
+                            <Button Content="刷新游戏库" HorizontalAlignment="Right" VerticalAlignment="Center" Click="HomeLibraryRefresh_Click"/>
+                        </Grid>
+                        <TextBlock x:Name="HomeLibraryNoticeText" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,4,0,0" Text=""/>
+                        <Border x:Name="HomeLibraryEmptyBorder" Style="{StaticResource CardBorder}" Margin="0,10,0,0" Background="#FFFAFBFC">
+                            <StackPanel>
+                                <TextBlock Text="还没有游戏记录" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,4,0,0"
+                                           Text="拖入游戏并完成一次「一键汉化并启动」后，游戏会出现在这里：可以再次启动、查看上次启动时间与游玩时长、恢复原状或从列表移除。"/>
+                            </StackPanel>
+                        </Border>
+                        <ItemsControl x:Name="HomeLibraryList" Margin="0,10,0,0" Visibility="Collapsed">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource CardBorder}" Margin="0,0,0,10" Padding="14,12">
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+                                            <Grid Grid.Row="0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel>
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                        <Border Background="{Binding StatusBackground}" CornerRadius="9" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding StatusText}" Foreground="{Binding StatusForeground}" FontSize="11"/>
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding GameDirectory}" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding GameDirectory}"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                                    <Button Content="启动" Style="{StaticResource PrimaryButton}" Click="HomeLibraryLaunch_Click"/>
+                                                    <Button Content="恢复原状" Click="HomeLibraryUninstall_Click" IsEnabled="{Binding CanRestore}"/>
+                                                    <Button Content="移除" Click="HomeLibraryRemove_Click"/>
+                                                </StackPanel>
+                                            </Grid>
+                                            <WrapPanel Grid.Row="1" Margin="0,8,0,0">
+                                                <TextBlock Text="{Binding RuntimeText}" Foreground="{StaticResource InkBrush}" FontSize="12" Margin="0,0,18,0"/>
+                                                <TextBlock Text="{Binding LanguageText}" Foreground="{StaticResource InkBrush}" FontSize="12" Margin="0,0,18,0"/>
+                                                <TextBlock Text="{Binding LastLaunchText}" Foreground="{StaticResource InkBrush}" FontSize="12" Margin="0,0,18,0"/>
+                                                <TextBlock Text="{Binding PlayText}" Foreground="{StaticResource InkBrush}" FontSize="12" Margin="0,0,18,0"/>
+                                            </WrapPanel>
+                                            <Grid Grid.Row="2" Margin="0,8,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding MessageText}" Foreground="{StaticResource MutedBrush}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBox Text="{Binding Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="140" Padding="6,4" ToolTip="游戏别名（仅保存在本机游戏库，不改动游戏目录）"/>
+                                                    <Button Content="改名" Click="HomeLibraryRename_Click" Margin="6,0,0,0"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- 安全提示 -->
+                        <Border Background="#FFFAFBFC" BorderBrush="#FFE4E7EC" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,16,0,0">
+                            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12"
+                                       Text="安全提示：仅对你有权修改且允许 Mod 的 Unity 游戏使用注入（建议先复制游戏副本）；在线竞技或带反作弊的游戏可能禁止注入。非 Unity 游戏不会写入目录，可使用 OCR 实时翻译。"/>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
 
-            <TabItem Header="翻译途径">
+            <TabItem x:Name="ProvidersTab" Header="翻译途径">
                 <Grid Margin="16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="270"/>
@@ -139,7 +319,7 @@
                 </Grid>
             </TabItem>
 
-            <TabItem Header="翻译记忆">
+            <TabItem x:Name="MemoryTab" Header="翻译记忆">
                 <Grid Margin="16">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -185,7 +365,7 @@
                 </Grid>
             </TabItem>
 
-            <TabItem Header="术语表">
+            <TabItem x:Name="GlossaryTab" Header="术语表">
                 <Grid Margin="16">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -239,7 +419,7 @@
                 </Grid>
             </TabItem>
 
-            <TabItem Header="Unity 注入">
+            <TabItem x:Name="UnityTab" Header="Unity 注入">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="16" MaxWidth="1040" HorizontalAlignment="Left">
                         <TextBlock Style="{StaticResource SectionTitle}" Text="Unity 注入与运行库配置"/>
@@ -282,7 +462,7 @@
                 </ScrollViewer>
             </TabItem>
 
-            <TabItem Header="OCR 实时翻译">
+            <TabItem x:Name="OcrTab" Header="OCR 实时翻译">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="16" MaxWidth="1050" HorizontalAlignment="Left">
                         <TextBlock Style="{StaticResource SectionTitle}" Text="OCR 实时翻译"/>
@@ -320,10 +500,37 @@
                                         <TextBox x:Name="OcrThresholdBox" Width="76" Margin="0,4,0,0"/>
                                     </StackPanel>
                                 </WrapPanel>
-                                <StackPanel Orientation="Horizontal">
-                                    <Button Content="保存 OCR / 翻译设置" Style="{StaticResource PrimaryButton}" Click="OcrSaveSettings_Click"/>
-                                    <TextBlock x:Name="OcrSettingsStatusText" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Text="默认：字号 26，轮询 350 ms，阈值 0.018"/>
-                                </StackPanel>
+
+                                <Border Height="1" Background="#FFEAECF0" Margin="0,4,0,8"/>
+                                <TextBlock Text="浮层显示与文本去重" FontWeight="SemiBold" FontSize="14"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,3,0,0"
+                                           Text="「气泡浮层」沿用选区旁的译文气泡；「原地逐行覆盖」把每行译文直接画在原文位置。字体、字号与背景透明度对下一次 OCR 会话生效；文字差阈值用于跳过改动很小的重复识别（0 表示每次都送译，默认 3）。"/>
+                                <WrapPanel Margin="0,6,0,0">
+                                    <StackPanel Margin="0,0,20,8">
+                                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="12" Text="译文显示方式"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                                            <RadioButton x:Name="OcrDisplayBubbleRadio" Content="气泡浮层" GroupName="OcrDisplayMode" IsChecked="True" Margin="0,0,14,0"/>
+                                            <RadioButton x:Name="OcrDisplayInplaceRadio" Content="原地逐行覆盖" GroupName="OcrDisplayMode"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,14,8">
+                                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="12" Text="浮层字体族"/>
+                                        <ComboBox x:Name="OcrFontFamilyCombo" Width="180" IsEditable="True" Margin="0,4,0,0" ToolTip="已安装的系统字体族；未安装的字体会回退到系统默认字体"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,14,8">
+                                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="12" Text="背景透明度 0–1"/>
+                                        <TextBox x:Name="OcrBackgroundOpacityBox" Width="80" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,14,8">
+                                        <TextBlock Foreground="{StaticResource MutedBrush}" FontSize="12" Text="文字差阈值（整数）"/>
+                                        <TextBox x:Name="OcrTextDifferenceThresholdBox" Width="80" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                </WrapPanel>
+                                <DockPanel Margin="0,4,0,0">
+                                    <Button DockPanel.Dock="Left" Content="保存 OCR / 翻译设置" Style="{StaticResource PrimaryButton}" Click="OcrSaveSettings_Click" VerticalAlignment="Top"/>
+                                    <TextBlock x:Name="OcrSettingsStatusText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="8,0,0,0"
+                                               Text="默认：字号 26，轮询 350 ms，阈值 0.018；气泡浮层，字体 Microsoft YaHei UI，背景透明度 0.94，文字差阈值 3"/>
+                                </DockPanel>
                             </StackPanel>
                         </Border>
                         <Grid>
@@ -336,6 +543,12 @@
                             <Button Grid.Column="1" Content="刷新窗口列表" Margin="8,0,0,0" Click="OcrRefreshWindows_Click"/>
                             <Button Grid.Column="2" Content="框选并开始" Style="{StaticResource PrimaryButton}" Click="OcrSelectAndStart_Click"/>
                         </Grid>
+                        <WrapPanel Margin="0,10,0,0">
+                            <Button x:Name="OcrSingleShotButton" Content="单次 OCR（即框即译）" Style="{StaticResource PrimaryButton}" Click="OcrSingleShot_Click"/>
+                            <Button x:Name="OcrRepeatOnceButton" Content="再次 OCR（复用上次选区）" Margin="8,0,0,0" Click="OcrRepeatOnce_Click"/>
+                            <TextBlock VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                                       Text="单次模式：自由框选一次 → 原地逐行显示译文，不轮询；Esc、任意鼠标点击或 Ctrl+Alt+Shift+O 关闭。"/>
+                        </WrapPanel>
                         <TextBlock x:Name="OcrStatusText" Margin="0,12,0,0" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Text="尚未开始 OCR。"/>
                         <TextBlock x:Name="OcrResultPreview" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="15" Text=""/>
                     </StackPanel>

@@ -12,7 +12,7 @@ namespace LinguaForge;
 /// <summary>Loopback-only HTTP bridge consumed by the injected Unity plugin and by the OCR controller.</summary>
 public sealed class LocalBridge : IAsyncDisposable
 {
-    public const string ProductVersion = "0.11.0";
+    public const string ProductVersion = "0.12.0";
     private readonly SettingsStore _settings;
     private readonly TranslationCoordinator _coordinator;
     private WebApplication? _app;
@@ -78,10 +78,9 @@ public sealed class LocalBridge : IAsyncDisposable
         {
             return Results.StatusCode(499);
         }
-        catch (TranslationProviderException ex)
+        catch (Exception ex) when (IsProviderFailure(ex))
         {
-            LastMessage = "翻译失败：" + Short(ex.Message, 220);
-            return Results.Json(new { error = ex.Message }, statusCode: 502);
+            return ProviderFailureJson(ctx, ex);
         }
         catch (Exception ex)
         {
@@ -125,16 +124,39 @@ public sealed class LocalBridge : IAsyncDisposable
         {
             return Results.StatusCode(499);
         }
-        catch (TranslationProviderException ex)
+        catch (Exception ex) when (IsProviderFailure(ex))
         {
-            LastMessage = "翻译失败：" + Short(ex.Message, 220);
-            return Results.Text("error: " + ex.Message, "text/plain; charset=utf-8", statusCode: 502);
+            return ProviderFailureText(ctx, ex);
         }
         catch (Exception ex)
         {
             LastMessage = "内部错误：" + Short(ex.Message, 220);
             return Results.Text("error: " + Short(ex.Message, 500), "text/plain; charset=utf-8", statusCode: 500);
         }
+    }
+
+    // Provider-boundary errors always map to 502 with a stable code. A client abort is handled earlier
+    // (499), so an OperationCanceledException reaching here is a provider timeout, not a caller cancel.
+    private static bool IsProviderFailure(Exception ex)
+        => ex is TranslationProviderException or OperationCanceledException or TimeoutException
+            or HttpRequestException or System.Text.Json.JsonException;
+
+    private IResult ProviderFailureJson(HttpContext ctx, Exception ex)
+    {
+        ProviderError error = ProviderErrors.Classify(ex);
+        LastMessage = "翻译失败：" + Short(error.UserMessage, 220);
+        ctx.Response.Headers["X-Provider-Error-Code"] = error.Code;
+        ctx.Response.Headers["X-Provider-Error-Retryable"] = error.Retryable ? "true" : "false";
+        return Results.Json(new { error = error.UserMessage, code = error.Code, errorCode = error.Code, retryable = error.Retryable }, statusCode: 502);
+    }
+
+    private IResult ProviderFailureText(HttpContext ctx, Exception ex)
+    {
+        ProviderError error = ProviderErrors.Classify(ex);
+        LastMessage = "翻译失败：" + Short(error.UserMessage, 220);
+        ctx.Response.Headers["X-Provider-Error-Code"] = error.Code;
+        ctx.Response.Headers["X-Provider-Error-Retryable"] = error.Retryable ? "true" : "false";
+        return Results.Text("error: " + error.UserMessage + " [code=" + error.Code + "]", "text/plain; charset=utf-8", statusCode: 502);
     }
 
     private static string Short(string s, int max) => s.Length <= max ? s : s[..max];

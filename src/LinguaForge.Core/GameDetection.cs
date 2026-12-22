@@ -26,7 +26,7 @@ public static class GameDetector
 
     public static GameInfo Detect(string directory)
     {
-        string root = Path.GetFullPath(directory);
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException("游戏目录不存在：" + root);
         string unityPlayer = Path.Combine(root, "UnityPlayer.dll");
         if (!File.Exists(unityPlayer)) throw new InvalidOperationException("没有找到 UnityPlayer.dll；这不是标准的 Unity 游戏目录。");

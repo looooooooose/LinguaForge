@@ -1,10 +1,12 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -14,7 +16,11 @@ public partial class MainWindow : Window
 {
     private readonly AppServices _services;
     private readonly DispatcherTimer _statusTimer;
-    private GameInfo? _gameInfo;
+    private GameInspection? _homeInspection;
+    private bool _workflowBusy;
+    private bool _libraryBusy;
+    private string _homeLibrarySignature = "";
+    private int _homeInspectVersion;
     private List<TranslationEntry> _memoryEntries = new();
     private TranslationEntry? _selectedMemoryEntry;
     private GlossaryEntry? _selectedGlossaryEntry;
@@ -22,10 +28,34 @@ public partial class MainWindow : Window
     private bool _installing;
     private OcrWindowController? _ocrController;
     private const int OcrHotkeyId = 0x4F43;
+    private const int SingleShotHotkeyId = 0x4F44;
     private HwndSource? _hwndSource;
     private bool _hotkeyRegistered;
+    private bool _singleShotHotkeyRegistered;
     private NativeMethods.NOTIFYICONDATA _trayData;
     private bool _trayIconAdded;
+
+    private static readonly Brush DropIdleBackground = MakeBrush("#FFF6FEFC");
+    private static readonly Brush DropHoverBackground = MakeBrush("#FFE6FBF7");
+    private static readonly Brush DropIdleBorder = MakeBrush("#FF99F6E4");
+    private static readonly Brush DropHoverBorder = MakeBrush("#FF0F766E");
+    private static readonly Brush InkTextBrush = MakeBrush("#FF172033");
+    private static readonly Brush AccentTextBrush = MakeBrush("#FF0F766E");
+    private static readonly Brush DangerTextBrush = MakeBrush("#FFB42318");
+    private static readonly Brush WarningTextBrush = MakeBrush("#FFB54708");
+    private static readonly Brush SuccessPanelBackground = MakeBrush("#FFF0FDFA");
+    private static readonly Brush SuccessPanelBorder = MakeBrush("#FF99F6E4");
+    private static readonly Brush ErrorPanelBackground = MakeBrush("#FFFEF3F2");
+    private static readonly Brush ErrorPanelBorder = MakeBrush("#FFFECDCA");
+    private static readonly Brush InstalledStatusBackground = MakeBrush("#FFE0F2EF");
+    private static readonly Brush InstalledStatusForeground = MakeBrush("#FF0F766E");
+    private static readonly Brush NeutralStatusBackground = MakeBrush("#FFF2F4F7");
+    private static readonly Brush NeutralStatusForeground = MakeBrush("#FF475467");
+    private static readonly Brush LaunchStatusBackground = MakeBrush("#FFEFF8FF");
+    private static readonly Brush LaunchStatusForeground = MakeBrush("#FF175CD3");
+
+    private static SolidColorBrush MakeBrush(string hex)
+        => new((Color)ColorConverter.ConvertFromString(hex)!);
 
     public MainWindow(AppServices services)
     {
@@ -45,6 +75,8 @@ public partial class MainWindow : Window
         uint key = (uint)KeyInterop.VirtualKeyFromKey(Key.O);
         _hotkeyRegistered = NativeMethods.RegisterHotKey(_hwndSource.Handle, OcrHotkeyId,
             NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_NOREPEAT, key);
+        _singleShotHotkeyRegistered = NativeMethods.RegisterHotKey(_hwndSource.Handle, SingleShotHotkeyId,
+            NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT | NativeMethods.MOD_SHIFT | NativeMethods.MOD_NOREPEAT, key);
         _trayData = new NativeMethods.NOTIFYICONDATA
         {
             cbSize = (uint)Marshal.SizeOf<NativeMethods.NOTIFYICONDATA>(),
@@ -53,7 +85,7 @@ public partial class MainWindow : Window
             uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP,
             uCallbackMessage = NativeMethods.TrayCallbackMessage,
             hIcon = NativeMethods.LoadIconW(IntPtr.Zero, new IntPtr(32512)),
-            szTip = "灵译 LinguaForge · OCR 热键 Ctrl+Alt+O（双击恢复窗口）",
+            szTip = "灵译 LinguaForge · 常驻 OCR Ctrl+Alt+O / 单次 OCR Ctrl+Alt+Shift+O（双击恢复窗口）",
             szInfo = "",
             szInfoTitle = ""
         };
@@ -66,6 +98,11 @@ public partial class MainWindow : Window
         {
             handled = true;
             Dispatcher.BeginInvoke(new Action(async () => await ToggleOcrFromHotkeyAsync()));
+        }
+        else if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == SingleShotHotkeyId)
+        {
+            handled = true;
+            Dispatcher.BeginInvoke(new Action(async () => await ToggleSingleShotFromHotkeyAsync()));
         }
         else if (msg == (int)NativeMethods.TrayCallbackMessage && _trayIconAdded)
         {
@@ -104,15 +141,19 @@ public partial class MainWindow : Window
         DataDirText.Text = "本地数据目录：" + _services.DataDir;
         UnitySourceLangBox.Text = _services.Settings.SourceLanguage;
         UnityTargetLangBox.Text = _services.Settings.TargetLanguage;
+        MainTabs.SelectedItem = WorkbenchTab;
         RefreshProviders();
         RefreshMemory();
         RefreshGlossary();
+        RefreshHomeLibrary();
+        UpdateHomePrimaryState();
         FillOcrSettingsControls();
         RefreshOcrAvailability();
         RefreshOcrWindows();
         UpdateRuntimeStatus();
         OcrHotkeyText.Text = _hotkeyRegistered
-            ? "全局热键 Ctrl+Alt+O 已注册：游戏在前台时直接打开框选；OCR 运行中再按一次停止并返回本窗口。"
+            ? "热键：Ctrl+Alt+O 启停常驻 OCR；Ctrl+Alt+Shift+O 即框即译（单次）。" +
+              (_singleShotHotkeyRegistered ? " 两个热键均已注册；目标窗口在前台时可直接按下。" : " 单次 OCR 热键注册失败，可用下方按钮。")
             : "全局热键 Ctrl+Alt+O 注册失败（可能被其他程序占用）；仍可使用下方按钮。";
 
         if (_services.Bridge.IsRunning)
@@ -137,6 +178,7 @@ public partial class MainWindow : Window
         if (_hwndSource != null)
         {
             if (_hotkeyRegistered) NativeMethods.UnregisterHotKey(_hwndSource.Handle, OcrHotkeyId);
+            if (_singleShotHotkeyRegistered) NativeMethods.UnregisterHotKey(_hwndSource.Handle, SingleShotHotkeyId);
             if (_trayIconAdded)
             {
                 var data = _trayData;
@@ -163,6 +205,7 @@ public partial class MainWindow : Window
         FooterStatusText.Text = $"{_services.Bridge.LastMessage}  ·  记录数 {_services.Memory.Count}";
         if (!running && !string.IsNullOrEmpty(_services.LastBridgeError))
             FooterStatusText.Text += "  ·  桥接错误：" + _services.LastBridgeError;
+        if (_uiReady) RefreshHomeLibrary(force: false);
     }
 
     private void RefreshStatus_Click(object sender, RoutedEventArgs e)
@@ -171,6 +214,7 @@ public partial class MainWindow : Window
         RefreshMemory(_selectedMemoryEntry?.Id);
         RefreshGlossary(_selectedGlossaryEntry?.Id);
         RefreshProviders(ProviderList.SelectedItem is ProviderProfile p ? p.Id : null);
+        RefreshHomeLibrary();
     }
 
     private static void ShowWarning(string text) => MessageBox.Show(text, "灵译 LinguaForge", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -503,46 +547,60 @@ public partial class MainWindow : Window
     {
         string path = GamePathBox.Text.Trim();
         if (path.Length == 0) { ShowWarning("请先选择或填写游戏目录。"); return; }
-        try
+        // Unified, fresh inspection: also recognises non-Unity engines and checks the runtime pack.
+        var inspection = _services.Workflow.Inspect(path);
+        ApplyUnityInspection(inspection);
+        if (inspection.HasExistingLoader) AllowOverwriteBox.IsChecked = false;
+    }
+
+    private void ApplyUnityInspection(GameInspection inspection)
+    {
+        if (!string.IsNullOrWhiteSpace(inspection.GameDirectory)) GamePathBox.Text = inspection.GameDirectory;
+        if (inspection.IsUnity && inspection.UnityInfo is { } info)
         {
-            _gameInfo = GameDetector.Detect(path);
-            GamePathBox.Text = _gameInfo.GamePath;
-            string loader = _gameInfo.HasExistingLoader ? "检测到已有 BepInEx / Doorstop / winhttp（默认拒绝自动覆盖）" : "没有检测到已有加载器";
-            bool hasPack = UnityInstaller.HasPack(_gameInfo);
-            UnityInfoText.Text = $"可安装：{_gameInfo.RuntimePack}    ·    {_gameInfo.Backend} / {_gameInfo.Architecture}    ·    Unity {_gameInfo.UnityVersion}\n" +
-                                 $"入口 EXE：{_gameInfo.ExecutableName}    ·    项目 ID：{_gameInfo.ProjectId}\n加载器：{loader}\n运行库包：{(hasPack ? "已在程序目录找到" : "缺失：未找到 runtimes\\Unity\\" + _gameInfo.RuntimePack)}";
-            UnityLogText.Text = hasPack
-                ? "游戏识别成功，可以安装。安装前请退出游戏。"
-                : $"游戏识别成功，但缺少运行库包 runtimes\\Unity\\{_gameInfo.RuntimePack}，尚未复制任何文件。可将官方 BepInEx/XUnity 组件按该目录布局放入后再点「分析」。";
+            string loader = inspection.HasExistingLoader
+                ? "检测到已有 BepInEx / Doorstop / winhttp（默认拒绝覆盖；需勾选「允许覆盖已有加载器」）"
+                : "没有检测到已有加载器";
+            UnityInfoText.Text = $"可安装：{inspection.RuntimePack}    ·    {inspection.Backend} / {inspection.Architecture}    ·    Unity {inspection.UnityVersion}\n" +
+                                 $"入口 EXE：{inspection.ExecutableName}    ·    项目 ID：{inspection.ProjectId}\n加载器：{loader}\n" +
+                                 $"运行库包：{(inspection.HasRuntimePack ? "已在程序目录找到" : "缺失：未找到 runtimes\\Unity\\" + inspection.RuntimePack)}";
+            UnityLogText.Text = inspection.HasRuntimePack
+                ? "游戏识别成功，可以安装。安装前请退出游戏；若检测到已有加载器，请先勾选允许覆盖。"
+                : $"游戏识别成功，但缺少运行库包 runtimes\\Unity\\{inspection.RuntimePack}，尚未复制任何文件。可将官方 BepInEx/XUnity 组件按该目录布局放入后再点「分析」。";
         }
-        catch (Exception ex)
+        else
         {
-            _gameInfo = null;
-            UnityInfoText.Text = "分析失败：" + ex.Message;
-            UnityLogText.Text = "未修改任何文件。";
+            UnityInfoText.Text = $"无法直接注入：{inspection.Summary}\n{inspection.Guidance}";
+            UnityLogText.Text = "未修改任何文件。非 Unity 游戏不会写入目录，可使用「OCR 实时翻译」作为不改游戏的兜底。";
         }
     }
 
     private async void UnityInstall_Click(object sender, RoutedEventArgs e)
     {
         if (_installing) return;
-        if (_gameInfo == null) AnalyzeGame();
-        if (_gameInfo == null) return;
+        string path = GamePathBox.Text.Trim();
+        if (path.Length == 0) { ShowWarning("请先选择或填写游戏目录。"); return; }
+        // F-03: always inspect the current path afresh on click; never reuse an old analysis snapshot.
+        var check = _services.Workflow.Inspect(path);
+        ApplyUnityInspection(check);
+        if (!check.IsUnity || check.UnityInfo is null) { ShowWarning("当前路径无法直接注入：" + check.Guidance); return; }
+        if (!check.HasRuntimePack) { ShowWarning($"缺少运行库包 runtimes\\Unity\\{check.RuntimePack}，未复制任何文件。请补齐运行库后再试。"); return; }
         string from = UnitySourceLangBox.Text.Trim();
         string to = UnityTargetLangBox.Text.Trim();
         if (from.Length == 0 || to.Length == 0) { ShowWarning("请填写源语言和目标语言代码，例如 ja 与 zh-CN。"); return; }
-        if (_gameInfo.HasExistingLoader && AllowOverwriteBox.IsChecked != true)
+        bool allowOverwrite = AllowOverwriteBox.IsChecked ?? false;
+        if (check.HasExistingLoader && !allowOverwrite)
         {
             ShowWarning("检测到已有加载器。为避免破坏其他 Mod，默认不覆盖。请先自行备份并确认允许覆盖（本工具也会备份将被覆盖的文件）。");
             return;
         }
-        if (_services.Installs.Find(_gameInfo.GamePath) != null)
+        if (_services.Installs.Find(check.GameDirectory) != null)
         {
             if (MessageBox.Show("此游戏已有本软件的安装记录。更新会先撤销旧安装再重装，继续？", "灵译 LinguaForge", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         }
         else
         {
-            if (MessageBox.Show($"即将向以下目录安装运行库并写入 XUnity 配置：\n{_gameInfo.GamePath}\n\n请确认这是游戏副本或你允许修改的目录。继续？", "灵译 LinguaForge", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            if (MessageBox.Show($"即将向以下目录安装运行库并写入 XUnity 配置：\n{check.GameDirectory}\n\n请确认这是游戏副本或你允许修改的目录。继续？", "灵译 LinguaForge", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         }
 
         _installing = true;
@@ -555,13 +613,20 @@ public partial class MainWindow : Window
             OcrTargetLangBox.Text = _services.Settings.TargetLanguage;
             UnitySourceLangBox.Text = _services.Settings.SourceLanguage;
             UnityTargetLangBox.Text = _services.Settings.TargetLanguage;
-            UnityLogText.Text = $"开始安装 {_gameInfo.RuntimePack}…";
+            UnityLogText.Text = $"开始安装 {check.RuntimePack}…";
             var progress = new Progress<string>(message => UnityLogText.Text = message);
-            var record = await UnityInstaller.InstallAsync(_gameInfo, from, to, _services.Settings.Port, _services.Settings.ApiToken,
-                _services.DataDir, _services.Installs, allowExistingLoader: true, progress);
-            UnityLogText.Text = $"安装完成：共 {record.Files.Count} 个文件，运行库 {record.RuntimePack}。\n" +
+            var result = await _services.Workflow.InstallAsync(check.GameDirectory, from, to, allowOverwrite, progress);
+            if (!result.Ok)
+            {
+                UnityLogText.Text = "安装失败：" + result.Message;
+                ShowWarning(result.Message);
+                return;
+            }
+            var record = result.Install;
+            UnityLogText.Text = $"安装完成：共 {record?.Files.Count ?? 0} 个文件，运行库 {check.RuntimePack}。\n" +
                                 $"XUnity 配置已写入 BepInEx\\config\\AutoTranslatorConfig.ini，指向本机桥 127.0.0.1:{_services.Settings.Port}。\n" +
                                 "现在可启动游戏；若翻译未出现，请检查游戏目录 BepInEx\\LogOutput.log 以及本页提示。";
+            RefreshHomeLibrary();
             UpdateRuntimeStatus();
             ShowInfo("安装完成。\n请保持灵译运行并启动游戏；首次启动 BepInEx 可能较慢。\n若要撤销，可使用「卸载并恢复」。");
         }
@@ -575,16 +640,28 @@ public partial class MainWindow : Window
 
     private async void UnityUninstall_Click(object sender, RoutedEventArgs e)
     {
+        if (_installing) return;
         string path = GamePathBox.Text.Trim();
         if (path.Length == 0) { ShowWarning("请先选择已安装的游戏目录。"); return; }
-        var record = _services.Installs.Find(path);
+        string full = path;
+        try
+        {
+            full = Path.GetFullPath(path);
+            if (File.Exists(full)) full = Path.GetDirectoryName(full) ?? full;
+        }
+        catch { /* fall back to the raw text */ }
+        var record = _services.Installs.Find(full);
         if (record == null) { ShowInfo("本软件没有这个目录的安装记录。"); return; }
         if (MessageBox.Show($"将从以下目录移除本软件安装的文件并恢复备份：\n{record.GamePath}\n继续？", "灵译 LinguaForge", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        _installing = true;
         try
         {
             UnityLogText.Text = "正在卸载并恢复备份…";
-            string summary = await UnityInstaller.UninstallAsync(record.GamePath, _services.Installs, message => UnityLogText.Text = message);
-            UnityLogText.Text = summary;
+            var result = await _services.Workflow.UninstallAsync(record.GamePath,
+                message => Dispatcher.BeginInvoke(new Action(() => UnityLogText.Text = message)));
+            UnityLogText.Text = result.Message;
+            await RefreshHomeInspectionIfSameAsync(record.GamePath);
+            RefreshHomeLibrary();
             UpdateRuntimeStatus();
         }
         catch (Exception ex)
@@ -592,6 +669,7 @@ public partial class MainWindow : Window
             UnityLogText.Text = "卸载失败：" + ex.Message;
             MessageBox.Show("卸载失败：\n" + ex.Message, "灵译 LinguaForge", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+        finally { _installing = false; }
     }
 
     private void UnityOpenBackups_Click(object sender, RoutedEventArgs e)
@@ -631,23 +709,54 @@ public partial class MainWindow : Window
         if (!choices.Contains(configured, StringComparer.OrdinalIgnoreCase)) choices.Insert(0, configured);
         OcrLanguageCombo.ItemsSource = choices;
         OcrLanguageCombo.SelectedItem = choices.FirstOrDefault(x => string.Equals(x, configured, StringComparison.OrdinalIgnoreCase)) ?? choices.FirstOrDefault();
-        OcrFontSizeBox.Text = _services.Settings.OcrFontSize.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
-        OcrPollIntervalBox.Text = _services.Settings.OcrPollIntervalMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        OcrThresholdBox.Text = _services.Settings.OcrChangeThreshold.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        OcrFontSizeBox.Text = _services.Settings.OcrFontSize.ToString("0.#", CultureInfo.InvariantCulture);
+        OcrPollIntervalBox.Text = _services.Settings.OcrPollIntervalMs.ToString(CultureInfo.InvariantCulture);
+        OcrThresholdBox.Text = _services.Settings.OcrChangeThreshold.ToString("0.###", CultureInfo.InvariantCulture);
         OcrSourceLangBox.Text = _services.Settings.SourceLanguage;
         OcrTargetLangBox.Text = _services.Settings.TargetLanguage;
+
+        bool inplace = string.Equals(_services.Settings.OcrDisplayMode, "inplace", StringComparison.OrdinalIgnoreCase);
+        OcrDisplayBubbleRadio.IsChecked = !inplace;
+        OcrDisplayInplaceRadio.IsChecked = inplace;
+        PopulateOcrFontFamilyChoices();
+        OcrFontFamilyCombo.Text = string.IsNullOrWhiteSpace(_services.Settings.OcrFontFamily) ? "Microsoft YaHei UI" : _services.Settings.OcrFontFamily;
+        OcrBackgroundOpacityBox.Text = _services.Settings.OcrBackgroundOpacity.ToString("0.###", CultureInfo.InvariantCulture);
+        OcrTextDifferenceThresholdBox.Text = _services.Settings.OcrTextDifferenceThreshold.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void PopulateOcrFontFamilyChoices()
+    {
+        var fonts = new List<string>();
+        try
+        {
+            fonts.AddRange(Fonts.SystemFontFamilies.Select(f => f.Source).Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase));
+        }
+        catch { /* fall back to the curated defaults below */ }
+        foreach (var fallback in new[] { "Microsoft YaHei UI", "Microsoft YaHei", "SimSun", "SimHei", "DengXian", "KaiTi", "Noto Sans SC", "Source Han Sans SC" })
+            if (!fonts.Contains(fallback, StringComparer.OrdinalIgnoreCase)) fonts.Insert(0, fallback);
+        string current = (_services.Settings.OcrFontFamily ?? "").Trim();
+        if (current.Length > 0 && !fonts.Contains(current, StringComparer.OrdinalIgnoreCase)) fonts.Insert(0, current);
+        OcrFontFamilyCombo.ItemsSource = fonts;
     }
 
     private void OcrSaveSettings_Click(object sender, RoutedEventArgs e)
     {
         string language = OcrLanguageCombo.SelectedItem as string ?? _services.Settings.OcrLanguage;
         if (!OcrService.CanRecognize(language)) { ShowWarning($"Windows OCR 无法创建语言引擎「{language}」。请安装对应 OCR 语言资源或选择可用语言。"); return; }
-        if (!double.TryParse(OcrFontSizeBox.Text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double fontSize) || fontSize < 12 || fontSize > 72)
+        if (!double.TryParse(OcrFontSizeBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double fontSize) || fontSize < 12 || fontSize > 72)
         { ShowWarning("浮层字号必须在 12 到 72 之间。"); return; }
         if (!int.TryParse(OcrPollIntervalBox.Text.Trim(), out int poll) || poll < 150 || poll > 3000)
         { ShowWarning("轮询间隔必须在 150 到 3000 毫秒之间。"); return; }
-        if (!double.TryParse(OcrThresholdBox.Text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double threshold) || threshold < 0.001 || threshold > 0.25)
+        if (!double.TryParse(OcrThresholdBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double threshold) || threshold < 0.001 || threshold > 0.25)
         { ShowWarning("变化阈值必须在 0.001 到 0.25 之间（建议 0.01–0.05）。"); return; }
+        string fontFamily = (OcrFontFamilyCombo.Text ?? "").Trim();
+        if (fontFamily.Length == 0) { ShowWarning("请填写浮层字体族（例如 Microsoft YaHei UI）。"); return; }
+        if (fontFamily.Length > 100) { ShowWarning("浮层字体族名称过长，请填写单个已安装字体的名称。"); return; }
+        if (!double.TryParse(OcrBackgroundOpacityBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double backgroundOpacity) || backgroundOpacity < 0 || backgroundOpacity > 1)
+        { ShowWarning("背景透明度必须在 0 到 1 之间（0 为全透明，1 为不透明）。"); return; }
+        if (!int.TryParse(OcrTextDifferenceThresholdBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int textDiff) || textDiff < 0 || textDiff > 100)
+        { ShowWarning("文字差阈值必须是 0 到 100 的整数（默认 3；0 表示每次文本变化都送译）。"); return; }
         string from = LanguageCodes.Normalize(OcrSourceLangBox.Text.Trim());
         string to = LanguageCodes.Normalize(OcrTargetLangBox.Text.Trim());
         if (from.Length == 0 || to.Length == 0) { ShowWarning("源语言和目标语言不能为空。"); return; }
@@ -656,13 +765,18 @@ public partial class MainWindow : Window
         s.OcrFontSize = fontSize;
         s.OcrPollIntervalMs = poll;
         s.OcrChangeThreshold = threshold;
+        s.OcrDisplayMode = OcrDisplayInplaceRadio.IsChecked == true ? "inplace" : "bubble";
+        s.OcrFontFamily = fontFamily;
+        s.OcrBackgroundOpacity = backgroundOpacity;
+        s.OcrTextDifferenceThreshold = textDiff;
         s.SourceLanguage = from;
         s.TargetLanguage = to;
         _services.SaveSettings();
         UnitySourceLangBox.Text = from;
         UnityTargetLangBox.Text = to;
         RefreshOcrAvailability();
-        OcrSettingsStatusText.Text = $"已保存：OCR {language}，{from} → {to}，字号 {fontSize:0.#}，轮询 {poll} ms，阈值 {threshold:0.###}。对下一次 OCR 会话生效。";
+        OcrSettingsStatusText.Text = $"已保存：OCR {language}，{from} → {to}，字号 {fontSize:0.#}，轮询 {poll} ms，阈值 {threshold:0.###}；" +
+                                     $"显示方式 {(s.OcrDisplayMode == "inplace" ? "原地逐行覆盖" : "气泡浮层")}，字体 {fontFamily}，背景透明度 {backgroundOpacity:0.###}，文字差阈值 {textDiff}。对下一次 OCR 会话生效。";
     }
 
     private void RefreshOcrWindows()
@@ -742,4 +856,612 @@ public partial class MainWindow : Window
             MessageBox.Show("OCR 启动失败：\n" + ex.Message, "灵译 LinguaForge", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
+
+    // ---------------------------------------------------------------------
+    // One-shot OCR (Luna-style "box → translate once"): free screen selection,
+    // no polling. The card closes on Esc / any mouse click / the same hotkey.
+    // ---------------------------------------------------------------------
+
+    private async void OcrSingleShot_Click(object sender, RoutedEventArgs e)
+    {
+        try { await RunSingleShotAsync(controller => controller.SelectAndRecognizeOnceAsync(this)); }
+        catch (Exception ex) { ShowOcrError("单次 OCR", ex); }
+    }
+
+    private async void OcrRepeatOnce_Click(object sender, RoutedEventArgs e)
+    {
+        EnsureOcrController();
+        if (!_ocrController!.HasLastSingleShotSelection)
+        {
+            ShowWarning("还没有可复用的单次 OCR 选区。请先点击「单次 OCR（即框即译）」框选一次。");
+            return;
+        }
+        try { await RunSingleShotAsync(controller => controller.RepeatLastRecognitionOnceAsync()); }
+        catch (Exception ex) { ShowOcrError("再次 OCR", ex); }
+    }
+
+    private async Task ToggleSingleShotFromHotkeyAsync()
+    {
+        EnsureOcrController();
+        if (_ocrController!.IsSingleShotOpen)
+        {
+            _ocrController.CloseSingleShot();
+            RestoreMainWindowFromTray();
+            return;
+        }
+        try { await RunSingleShotAsync(controller => controller.ToggleSingleShotAsync(this)); }
+        catch (Exception ex) { ShowOcrError("单次 OCR", ex); }
+    }
+
+    private async Task<bool> RunSingleShotAsync(Func<OcrWindowController, Task<bool>> action)
+    {
+        EnsureOcrController();
+        var controller = _ocrController!;
+        bool liveWasRunning = controller.IsRunning;
+        WindowState = WindowState.Minimized;
+        bool ok = await action(controller);
+        if (!controller.IsSingleShotOpen)
+        {
+            if (!liveWasRunning) RestoreMainWindowFromTray();
+            return ok;
+        }
+        // A success OR an error-notice leaves a visible card. Restore the workbench once the
+        // user dismisses it (Esc / click / hotkey). If a live OCR session was paused by the
+        // one-shot, leave the window hidden: the live session resumes in the background.
+        if (!liveWasRunning) _ = RestoreAfterSingleShotClosesAsync(controller);
+        return ok;
+    }
+
+    private async Task RestoreAfterSingleShotClosesAsync(OcrWindowController controller)
+    {
+        try
+        {
+            while (ReferenceEquals(_ocrController, controller) && controller.IsSingleShotOpen)
+                await Task.Delay(200);
+            if (ReferenceEquals(_ocrController, controller) && !controller.IsRunning) RestoreMainWindowFromTray();
+        }
+        catch { /* the app is closing; nothing to restore */ }
+    }
+
+    private void ShowOcrError(string action, Exception ex)
+    {
+        RestoreMainWindowFromTray();
+        string message = $"{action}失败：{ex.Message}";
+        OcrStatusText.Text = message;
+        MessageBox.Show(message, "灵译 LinguaForge", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    // ---------------------------------------------------------------------
+    // Game-first workbench (drag & drop, one-click install + launch, recent games)
+    // ---------------------------------------------------------------------
+
+    private void HomeChooseExe_Click(object sender, RoutedEventArgs e)
+    {
+        if (_workflowBusy) return;
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择游戏启动程序（.exe）",
+            Filter = "游戏启动程序 (*.exe)|*.exe|所有文件 (*.*)|*.*",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+        string? dir = CurrentHomeDirectory();
+        if (!string.IsNullOrWhiteSpace(dir)) dialog.InitialDirectory = dir;
+        if (dialog.ShowDialog(this) == true) _ = InspectHomePathAsync(dialog.FileName);
+    }
+
+    private void HomeChooseFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_workflowBusy) return;
+        var dialog = new OpenFolderDialog { Title = "选择游戏目录（建议先用游戏副本）", Multiselect = false };
+        string? dir = CurrentHomeDirectory();
+        if (!string.IsNullOrWhiteSpace(dir)) dialog.InitialDirectory = dir;
+        if (dialog.ShowDialog(this) == true) _ = InspectHomePathAsync(dialog.FolderName);
+    }
+
+    private string? CurrentHomeDirectory()
+    {
+        string? dir = _homeInspection?.GameDirectory;
+        if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir)) return dir;
+        return null;
+    }
+
+    private void HomeDropZone_DragEnter(object sender, DragEventArgs e) => SetHomeDropEffects(e, highlight: true);
+    private void HomeDropZone_DragOver(object sender, DragEventArgs e) => SetHomeDropEffects(e, highlight: true);
+    private void HomeDropZone_DragLeave(object sender, DragEventArgs e) => SetHomeDropHighlight(false);
+
+    private void SetHomeDropEffects(DragEventArgs e, bool highlight)
+    {
+        bool accepts = e.Data.GetDataPresent(DataFormats.FileDrop);
+        e.Effects = accepts ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+        SetHomeDropHighlight(accepts && highlight);
+    }
+
+    private void SetHomeDropHighlight(bool on)
+    {
+        HomeDropZone.Background = on ? DropHoverBackground : DropIdleBackground;
+        HomeDropZone.BorderBrush = on ? DropHoverBorder : DropIdleBorder;
+    }
+
+    private async void HomeDropZone_Drop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        SetHomeDropHighlight(false);
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
+        {
+            ShowHomeOutcome(false, "没有可读取的文件", "请从资源管理器拖入游戏启动程序（.exe）或游戏文件夹。");
+            return;
+        }
+        string path = files[0];
+        if (files.Length > 1)
+            HomeDropHintText.Text = $"一次只分析一个游戏，已选择第一个：{path}";
+        if (!Directory.Exists(path) && !(File.Exists(path) && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)))
+        {
+            ShowHomeOutcome(false, "无法识别拖入的内容", "请拖入游戏启动程序（.exe）或游戏文件夹。其他文件不会被分析，也不会写入磁盘。");
+            return;
+        }
+        await InspectHomePathAsync(path);
+    }
+
+    private async Task InspectHomePathAsync(string path)
+    {
+        if (_workflowBusy) return;
+        int version = ++_homeInspectVersion;
+        ClearHomeOutcome();
+        HomeDropHintText.Text = $"正在分析：{path}";
+        try
+        {
+            var inspection = await Task.Run(() => _services.Workflow.Inspect(path));
+            if (version != _homeInspectVersion || _workflowBusy) return;
+            ApplyHomeInspection(inspection);
+            HomeDropHintText.Text = inspection.IsUnity && inspection.UnityInfo != null
+                ? (inspection.CanInject ? "分析完成。确认上方信息后点击「一键汉化并启动」。" : "分析完成，但当前无法直接注入：请查看上方说明。")
+                : "分析完成：未检测到可直接注入的 Unity 游戏，可使用 OCR 实时翻译。";
+        }
+        catch (Exception ex)
+        {
+            if (version != _homeInspectVersion) return;
+            _homeInspection = null;
+            HomeInspectCard.Visibility = Visibility.Collapsed;
+            UpdateHomePrimaryState();
+            ShowHomeOutcome(false, "分析失败", ex.Message + " 请确认路径存在且有读取权限后重试。");
+            HomeDropHintText.Text = "支持 .exe 与文件夹 · 建议先对游戏副本操作";
+        }
+    }
+
+    private void ApplyHomeInspection(GameInspection inspection)
+    {
+        _homeInspection = inspection;
+        HomeInspectCard.Visibility = Visibility.Visible;
+        HomeInspectPathText.Text = string.IsNullOrWhiteSpace(inspection.GameDirectory) ? inspection.InputPath : inspection.GameDirectory;
+
+        bool unity = inspection.IsUnity && inspection.UnityInfo != null;
+        bool invalid = inspection.Summary == "路径无效" || inspection.Summary == "Unity 目录检测失败";
+        if (invalid)
+            HomeInspectTitleText.Text = inspection.Summary;
+        else if (unity)
+            HomeInspectTitleText.Text = string.IsNullOrWhiteSpace(inspection.ExecutableName)
+                ? "已识别 Unity 游戏"
+                : $"已识别 Unity 游戏：{Path.GetFileNameWithoutExtension(inspection.ExecutableName)}";
+        else if (!string.IsNullOrWhiteSpace(inspection.Engine) && inspection.Engine != "Unknown")
+            HomeInspectTitleText.Text = $"检测到 {inspection.Engine} 游戏（暂不支持原生注入）";
+        else
+            HomeInspectTitleText.Text = "未识别到可直接注入的 Unity 游戏";
+
+        HomeEngineValueText.Text = unity
+            ? (string.IsNullOrWhiteSpace(inspection.UnityVersion) || inspection.UnityVersion == "未知" ? "Unity" : $"Unity {inspection.UnityVersion}")
+            : (string.IsNullOrWhiteSpace(inspection.Engine) ? "—" : inspection.Engine);
+        HomeBackendValueText.Text = unity ? $"{inspection.Backend} · {inspection.Architecture}" : "—";
+        HomeRuntimeValueText.Text = unity
+            ? $"{(string.IsNullOrWhiteSpace(inspection.RuntimePack) ? "运行库" : inspection.RuntimePack)} · {(inspection.HasRuntimePack ? "已就绪" : "缺失")}"
+            : "不适用";
+        HomeRuntimeValueText.Foreground = unity ? (inspection.HasRuntimePack ? AccentTextBrush : DangerTextBrush) : InkTextBrush;
+        HomeLoaderValueText.Text = unity ? (inspection.HasExistingLoader ? "有 · 需确认覆盖" : "未检测到") : "—";
+        HomeLoaderValueText.Foreground = inspection.HasExistingLoader ? WarningTextBrush : InkTextBrush;
+        HomeInspectGuidanceText.Text = string.IsNullOrWhiteSpace(inspection.Guidance) ? inspection.Summary : inspection.Guidance;
+
+        HomeExistingLoaderPanel.Visibility = inspection.HasExistingLoader ? Visibility.Visible : Visibility.Collapsed;
+        HomeAllowOverwriteCheckBox.IsChecked = false;
+        HomeOpenRuntimeFolderButton.Visibility = unity && !inspection.HasRuntimePack ? Visibility.Visible : Visibility.Collapsed;
+        UpdateHomePrimaryState();
+    }
+
+    private void UpdateHomePrimaryState()
+    {
+        bool hasInspection = _homeInspection != null;
+        bool canInject = _homeInspection?.CanInject == true;
+        bool loaderConfirmed = _homeInspection?.HasExistingLoader != true || HomeAllowOverwriteCheckBox.IsChecked == true;
+        HomeOneClickButton.IsEnabled = !_workflowBusy && canInject && loaderConfirmed;
+        HomeOneClickButton.Content = _workflowBusy ? "正在处理…" : "一键汉化并启动";
+        HomeChooseExeButton.IsEnabled = !_workflowBusy;
+        HomeChooseFolderButton.IsEnabled = !_workflowBusy;
+        HomeReinspectButton.IsEnabled = !_workflowBusy && hasInspection;
+        HomeOpenUnityButton.IsEnabled = !_workflowBusy;
+        HomeAllowOverwriteCheckBox.IsEnabled = !_workflowBusy;
+        HomeOneClickButton.ToolTip = !hasInspection ? "请先拖入游戏或选择游戏文件夹"
+            : !canInject ? "当前游戏不能直接注入：请查看上方说明"
+            : _workflowBusy ? "正在汉化并启动，请稍候…"
+            : !loaderConfirmed ? "请先勾选上方确认，允许覆盖已有加载器"
+            : "备份原文件 → 安装 XUnity 运行库 → 启动游戏";
+    }
+
+    private void HomeAllowOverwriteCheckBox_Changed(object sender, RoutedEventArgs e) => UpdateHomePrimaryState();
+
+    private async void HomeReinspect_Click(object sender, RoutedEventArgs e)
+    {
+        if (_workflowBusy) return;
+        string? path = _homeInspection?.GameDirectory;
+        if (string.IsNullOrWhiteSpace(path)) path = _homeInspection?.InputPath;
+        if (string.IsNullOrWhiteSpace(path)) { ShowWarning("请先拖入游戏 EXE 或选择游戏文件夹。"); return; }
+        await InspectHomePathAsync(path);
+    }
+
+    private async void HomeOneClick_Click(object sender, RoutedEventArgs e)
+    {
+        if (_workflowBusy || _homeInspection == null) return;
+        if (!_homeInspection.CanInject)
+        {
+            ShowHomeOutcome(false, "当前游戏无法直接注入", _homeInspection.Guidance);
+            return;
+        }
+        string path = _homeInspection.GameDirectory;
+        _workflowBusy = true;
+        ClearHomeOutcome();
+        HomeProgressPanel.Visibility = Visibility.Visible;
+        HomeProgressText.Text = "正在复核游戏目录…";
+        UpdateHomePrimaryState();
+        try
+        {
+            // F-03: fresh inspection at click time; never rely on the snapshot taken when the game was dropped.
+            var fresh = await Task.Run(() => _services.Workflow.Inspect(path));
+            bool stateChanged = !string.Equals(fresh.GameDirectory, _homeInspection.GameDirectory, StringComparison.OrdinalIgnoreCase)
+                                || fresh.HasExistingLoader != _homeInspection.HasExistingLoader
+                                || fresh.IsUnity != _homeInspection.IsUnity
+                                || fresh.HasRuntimePack != _homeInspection.HasRuntimePack;
+            if (stateChanged) ApplyHomeInspection(fresh); // also resets the overwrite confirmation
+            if (!fresh.IsUnity || !fresh.CanInject)
+            {
+                ShowHomeOutcome(false, "当前游戏无法直接注入", fresh.Guidance);
+                return;
+            }
+            bool allowOverwrite = fresh.HasExistingLoader && HomeAllowOverwriteCheckBox.IsChecked == true;
+            if (fresh.HasExistingLoader && !allowOverwrite)
+            {
+                ShowHomeOutcome(false, "检测到已有加载器，需要你明确确认",
+                    "请阅读上方「检测到已有加载器」提示并勾选确认框，然后再次点击「一键汉化并启动」。本次未修改任何文件。");
+                return;
+            }
+
+            if (!_services.Bridge.IsRunning)
+            {
+                HomeProgressText.Text = "翻译桥尚未运行，正在启动…";
+                await _services.StartBridgeAsync();
+            }
+            if (!_services.Bridge.IsRunning)
+            {
+                ShowHomeOutcome(false, "翻译桥未能启动",
+                    $"未启动 127.0.0.1:{_services.Settings.Port}：{_services.LastBridgeError ?? "未知错误"}。请检查端口是否被占用，然后点击页脚「刷新状态」或重试。本次未修改任何文件。");
+                return;
+            }
+
+            string source = _services.Settings.SourceLanguage;
+            string target = _services.Settings.TargetLanguage;
+            HomeProgressText.Text = "正在校验并安装汉化运行库…";
+            var progress = new Progress<string>(message => HomeProgressText.Text = message);
+            var install = await _services.Workflow.InstallAsync(path, source, target, allowOverwrite, progress);
+            if (!install.Ok)
+            {
+                ShowHomeOutcome(false, "汉化安装未完成", install.Message + " 未启动游戏；可按提示处理后重试。");
+                return;
+            }
+
+            HomeProgressText.Text = "汉化运行库已就绪，正在启动游戏…";
+            var launch = await _services.Workflow.LaunchAsync(install.Project?.ProjectId ?? path);
+            if (!launch.Ok)
+            {
+                ShowHomeOutcome(false, "汉化已安装，但游戏启动失败",
+                    launch.Message + " 可在下方「最近游戏」点击「启动」重试，或直接运行游戏目录中的 EXE。");
+                return;
+            }
+
+            string displayName = install.Project?.DisplayName ?? Path.GetFileNameWithoutExtension(path);
+            ShowHomeOutcome(true, "已汉化并启动",
+                $"「{displayName}」已启动。保持灵译在后台运行，游戏内首次翻译可能稍慢；语言 {source} → {target}。\n游戏目录：{path}");
+            // Refresh the card so it truthfully reflects the loader that was just installed.
+            try
+            {
+                var after = await Task.Run(() => _services.Workflow.Inspect(path));
+                ApplyHomeInspection(after);
+                HomeInspectGuidanceText.Text = "已安装完成。若需更新或重装，请先勾选确认覆盖已有加载器，再点击「一键汉化并启动」；日常游玩可直接在下方「最近游戏」点「启动」。";
+                HomeDropHintText.Text = "已安装并启动。如需重装，请先勾选确认覆盖已有加载器，再点击「一键汉化并启动」。";
+            }
+            catch { /* the install + launch already succeeded; refreshing the card is best effort */ }
+        }
+        catch (Exception ex)
+        {
+            ShowHomeOutcome(false, "汉化并启动失败",
+                ex.Message + " 本次操作已中止；请查看「Unity 注入」页日志，确认已退出游戏并检查目录权限后重试。");
+        }
+        finally
+        {
+            _workflowBusy = false;
+            HomeProgressPanel.Visibility = Visibility.Collapsed;
+            UpdateHomePrimaryState();
+            RefreshHomeLibrary();
+            UpdateRuntimeStatus();
+        }
+    }
+
+    private void ShowHomeOutcome(bool success, string title, string message)
+    {
+        HomeOutcomePanel.Visibility = Visibility.Visible;
+        HomeOutcomePanel.Background = success ? SuccessPanelBackground : ErrorPanelBackground;
+        HomeOutcomePanel.BorderBrush = success ? SuccessPanelBorder : ErrorPanelBorder;
+        HomeOutcomeTitleText.Foreground = success ? AccentTextBrush : DangerTextBrush;
+        HomeOutcomeTitleText.Text = (success ? "✓ " : "！ ") + title;
+        HomeOutcomeText.Foreground = success ? InkTextBrush : DangerTextBrush;
+        HomeOutcomeText.Text = message;
+        // The inspection card can grow (e.g. the loader confirmation after a successful install),
+        // so make sure the outcome is brought into view once layout settles.
+        Dispatcher.BeginInvoke(new Action(() => HomeOutcomePanel.BringIntoView()), DispatcherPriority.Background);
+    }
+
+    private void ClearHomeOutcome()
+    {
+        HomeOutcomePanel.Visibility = Visibility.Collapsed;
+        HomeOutcomeTitleText.Text = "";
+        HomeOutcomeText.Text = "";
+    }
+
+    private void HomeOpenOcr_Click(object sender, RoutedEventArgs e)
+    {
+        MainTabs.SelectedItem = OcrTab;
+        if (_uiReady) RefreshOcrWindows();
+    }
+
+    private void HomeOpenProviders_Click(object sender, RoutedEventArgs e) => MainTabs.SelectedItem = ProvidersTab;
+
+    private void HomeOpenUnity_Click(object sender, RoutedEventArgs e)
+    {
+        if (_homeInspection != null && !string.IsNullOrWhiteSpace(_homeInspection.GameDirectory))
+        {
+            GamePathBox.Text = _homeInspection.GameDirectory;
+            AnalyzeGame();
+        }
+        MainTabs.SelectedItem = UnityTab;
+    }
+
+    private void HomeOpenRuntimeFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string dir = UnityInstaller.RuntimeRoot;
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo { FileName = dir, UseShellExecute = true });
+            HomeDropHintText.Text = $"已打开运行库目录：{dir}。请将 {_homeInspection?.RuntimePack ?? "对应"} 运行库包放入后点「重新分析」。";
+        }
+        catch (Exception ex)
+        {
+            ShowWarning("无法打开运行库目录：" + ex.Message);
+        }
+    }
+
+    private void RefreshHomeLibrary(bool force = true)
+    {
+        if (!force && (_workflowBusy || _libraryBusy)) return;
+        List<GameProjectRecord> records;
+        try { records = _services.GameLibrary.Snapshot(); }
+        catch (Exception ex)
+        {
+            HomeLibraryNoticeText.Text = "读取最近游戏失败：" + ex.Message;
+            return;
+        }
+        string signature = string.Join("\n", records.Select(r => string.Join("|", r.ProjectId, r.Name, r.LastStatus,
+            r.LastLaunchedAt, r.TotalPlaySeconds.ToString("0.###", CultureInfo.InvariantCulture), r.LastMessage, r.InstalledAt, r.GameDirectory)));
+        if (!force && signature == _homeLibrarySignature) return;
+        _homeLibrarySignature = signature;
+
+        var cards = new List<HomeLibraryCard>();
+        foreach (var record in records)
+        {
+            bool installed = _services.Installs.Find(record.GameDirectory) != null;
+            bool launched = string.Equals(record.LastStatus, "launched", StringComparison.OrdinalIgnoreCase);
+            string statusText;
+            Brush statusBackground;
+            Brush statusForeground;
+            if (installed)
+            {
+                statusText = launched ? "已启动 · 已安装" : "已安装";
+                statusBackground = InstalledStatusBackground;
+                statusForeground = InstalledStatusForeground;
+            }
+            else if (launched)
+            {
+                statusText = "已启动";
+                statusBackground = LaunchStatusBackground;
+                statusForeground = LaunchStatusForeground;
+            }
+            else if (string.Equals(record.LastStatus, "restored", StringComparison.OrdinalIgnoreCase))
+            {
+                statusText = "已恢复原状";
+                statusBackground = NeutralStatusBackground;
+                statusForeground = NeutralStatusForeground;
+            }
+            else
+            {
+                statusText = "仅记录";
+                statusBackground = NeutralStatusBackground;
+                statusForeground = NeutralStatusForeground;
+            }
+
+            var runtimeParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(record.Engine)) runtimeParts.Add(record.Engine);
+            if (!string.IsNullOrWhiteSpace(record.Backend)) runtimeParts.Add(record.Backend);
+            if (!string.IsNullOrWhiteSpace(record.Architecture)) runtimeParts.Add(record.Architecture);
+            if (!string.IsNullOrWhiteSpace(record.UnityVersion) && record.UnityVersion != "未知") runtimeParts.Add("Unity " + record.UnityVersion);
+            if (runtimeParts.Count == 0 && !string.IsNullOrWhiteSpace(record.RuntimePack)) runtimeParts.Add(record.RuntimePack);
+
+            cards.Add(new HomeLibraryCard
+            {
+                ProjectId = record.ProjectId,
+                Name = record.DisplayName,
+                GameDirectory = record.GameDirectory,
+                RuntimeText = runtimeParts.Count == 0 ? "引擎未知" : string.Join(" · ", runtimeParts),
+                LanguageText = $"语言：{record.SourceLanguage} → {record.TargetLanguage}",
+                LastLaunchText = string.IsNullOrWhiteSpace(record.LastLaunchedAt) ? "上次启动：—" : $"上次启动：{record.LastLaunchedAt}",
+                PlayText = $"游玩时长：{record.PlayLabel}",
+                MessageText = record.LastMessage ?? "",
+                StatusText = statusText,
+                StatusBackground = statusBackground,
+                StatusForeground = statusForeground,
+                CanRestore = installed
+            });
+        }
+
+        HomeLibraryList.ItemsSource = cards;
+        HomeLibraryCountText.Text = $"{cards.Count} 个";
+        HomeLibraryEmptyBorder.Visibility = cards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        HomeLibraryList.Visibility = cards.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void HomeLibraryRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        _ = _services.GameLibrary.Snapshot();
+        RefreshHomeLibrary();
+        HomeLibraryNoticeText.Text = $"已刷新最近游戏（{_services.GameLibrary.Snapshot().Count} 个）。";
+    }
+
+    private static HomeLibraryCard? CardFrom(object sender)
+        => (sender as FrameworkElement)?.DataContext as HomeLibraryCard;
+
+    private async void HomeLibraryLaunch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_libraryBusy) { HomeLibraryNoticeText.Text = "正在处理上一个游戏库操作，请稍候…"; return; }
+        if (CardFrom(sender) is not { } card) return;
+        _libraryBusy = true;
+        HomeLibraryNoticeText.Text = $"正在启动「{card.Name}」…";
+        try
+        {
+            var result = await _services.Workflow.LaunchAsync(card.ProjectId);
+            HomeLibraryNoticeText.Text = result.Ok
+                ? $"已启动「{card.Name}」。{result.Message}"
+                : $"启动失败：{result.Message}";
+        }
+        catch (Exception ex)
+        {
+            HomeLibraryNoticeText.Text = "启动失败：" + ex.Message;
+        }
+        finally
+        {
+            _libraryBusy = false;
+            RefreshHomeLibrary();
+            UpdateRuntimeStatus();
+        }
+    }
+
+    private async void HomeLibraryUninstall_Click(object sender, RoutedEventArgs e)
+    {
+        if (_libraryBusy) { HomeLibraryNoticeText.Text = "正在处理上一个游戏库操作，请稍候…"; return; }
+        if (CardFrom(sender) is not { } card) return;
+        if (!card.CanRestore)
+        {
+            HomeLibraryNoticeText.Text = $"「{card.Name}」没有可恢复的安装记录。";
+            return;
+        }
+        if (MessageBox.Show($"将移除本软件在以下目录安装的文件，并恢复备份：\n{card.GameDirectory}\n\n不会删除翻译记忆与术语；继续？",
+                "灵译 LinguaForge", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        _libraryBusy = true;
+        HomeLibraryNoticeText.Text = $"正在恢复「{card.Name}」原状…";
+        try
+        {
+            var result = await _services.Workflow.UninstallAsync(card.ProjectId,
+                message => Dispatcher.BeginInvoke(new Action(() => HomeLibraryNoticeText.Text = message)));
+            HomeLibraryNoticeText.Text = $"「{card.Name}」：{result.Message}";
+            await RefreshHomeInspectionIfSameAsync(card.GameDirectory);
+        }
+        catch (Exception ex)
+        {
+            HomeLibraryNoticeText.Text = "恢复原状失败：" + ex.Message;
+        }
+        finally
+        {
+            _libraryBusy = false;
+            RefreshHomeLibrary();
+            UpdateRuntimeStatus();
+        }
+    }
+
+    private void HomeLibraryRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (_libraryBusy) { HomeLibraryNoticeText.Text = "正在处理上一个游戏库操作，请稍候…"; return; }
+        if (CardFrom(sender) is not { } card) return;
+        if (MessageBox.Show($"从最近游戏中移除「{card.Name}」？\n\n只移除这条游戏库记录，不会改动游戏目录，也不会卸载已安装的汉化。\n如需卸载，请先使用「恢复原状」。",
+                "灵译 LinguaForge", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        try
+        {
+            _services.GameLibrary.Remove(card.ProjectId);
+            RefreshHomeLibrary();
+            HomeLibraryNoticeText.Text = $"已从最近游戏移除「{card.Name}」。游戏目录未被改动。";
+        }
+        catch (Exception ex)
+        {
+            HomeLibraryNoticeText.Text = "移除失败：" + ex.Message;
+        }
+    }
+
+    private void HomeLibraryRename_Click(object sender, RoutedEventArgs e)
+    {
+        if (_libraryBusy) { HomeLibraryNoticeText.Text = "正在处理上一个游戏库操作，请稍候…"; return; }
+        if (CardFrom(sender) is not { } card) return;
+        try
+        {
+            var updated = _services.Workflow.Rename(card.ProjectId, card.Name ?? "");
+            if (updated == null)
+            {
+                HomeLibraryNoticeText.Text = "改名失败：游戏库中找不到该记录。";
+                return;
+            }
+            RefreshHomeLibrary();
+            HomeLibraryNoticeText.Text = $"已保存别名「{updated.DisplayName}」。";
+        }
+        catch (Exception ex)
+        {
+            HomeLibraryNoticeText.Text = "改名失败：" + ex.Message;
+        }
+    }
+
+    private async Task RefreshHomeInspectionIfSameAsync(string directory)
+    {
+        if (_homeInspection == null || _workflowBusy) return;
+        string? current = _homeInspection.GameDirectory;
+        if (string.IsNullOrWhiteSpace(current) || !string.Equals(current, directory, StringComparison.OrdinalIgnoreCase)) return;
+        try
+        {
+            var fresh = await Task.Run(() => _services.Workflow.Inspect(directory));
+            if (_workflowBusy || _homeInspection == null) return;
+            if (!string.Equals(_homeInspection.GameDirectory, directory, StringComparison.OrdinalIgnoreCase)) return;
+            ApplyHomeInspection(fresh);
+            ClearHomeOutcome();
+            HomeDropHintText.Text = "已按最新目录状态刷新分析结果。";
+        }
+        catch { /* best-effort UI refresh after an external uninstall */ }
+    }
+}
+
+/// <summary>View row for one recent game; rebuilt from GameLibraryStore.Snapshot() after every change.</summary>
+public sealed class HomeLibraryCard
+{
+    public string ProjectId { get; init; } = "";
+    public string Name { get; set; } = "";
+    public string GameDirectory { get; init; } = "";
+    public string RuntimeText { get; init; } = "";
+    public string LanguageText { get; init; } = "";
+    public string LastLaunchText { get; init; } = "";
+    public string PlayText { get; init; } = "";
+    public string MessageText { get; init; } = "";
+    public string StatusText { get; init; } = "";
+    public Brush StatusBackground { get; init; } = Brushes.Transparent;
+    public Brush StatusForeground { get; init; } = Brushes.Black;
+    public bool CanRestore { get; init; }
 }

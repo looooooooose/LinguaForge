@@ -1,3 +1,6 @@
+using System.Net.Sockets;
+using System.Text.Json;
+
 namespace LinguaForge;
 
 public static class LanguageCodes
@@ -62,13 +65,43 @@ public sealed class TranslationCoordinator
         }
         if (missing.Count == 0) return results;
 
-        var profile = _settings.Value.ActiveProvider ?? throw new TranslationProviderException("没有可用的翻译途径。请在“翻译途径”页添加并设为当前。");
+        var profile = _settings.Value.ActiveProvider ?? throw new TranslationProviderException(new ProviderError
+        {
+            Code = ProviderErrorCodes.InvalidConfig,
+            UserMessage = "没有可用的翻译途径。请在“翻译途径”页添加并设为当前。",
+            Retryable = false
+        });
         var glossary = _glossary.Snapshot();
         var protectedInputs = missing.Select(i => TextProtector.Prepare(texts[i], glossary)).ToList();
         var sent = protectedInputs.Select(p => p.Text).ToArray();
-        var translated = await _router.TranslateAsync(profile, from, to, sent, ct);
+        string[] translated;
+        try
+        {
+            translated = await _router.TranslateAsync(profile, from, to, sent, ct);
+        }
+        catch (TranslationProviderException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Caller aborted: keep cancellation semantics instead of misreporting a provider timeout.
+            throw;
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or HttpRequestException
+            or SocketException or IOException or JsonException)
+        {
+            // Custom routers/tests can surface raw timeout, network or parsing errors; normalize them at the
+            // pipeline boundary so the bridge always maps provider failures to 502 (F-08).
+            throw new TranslationProviderException(ProviderErrors.Classify(ex), ex);
+        }
         if (translated.Length != missing.Count)
-            throw new TranslationProviderException($"翻译服务返回 {translated.Length} 条译文，应为 {missing.Count} 条。");
+            throw new TranslationProviderException(new ProviderError
+            {
+                Code = ProviderErrorCodes.InvalidResponse,
+                UserMessage = $"翻译服务返回 {translated.Length} 条译文，应为 {missing.Count} 条。",
+                Retryable = false
+            });
 
         for (int j = 0; j < missing.Count; j++)
         {

@@ -30,7 +30,16 @@ public static class OcrService
     }
 
     public static async Task<string> RecognizeAsync(BitmapSource image, string languageTag)
+        => (await RecognizeBlocksAsync(image, languageTag).ConfigureAwait(false)).Text;
+
+    /// <summary>
+    /// Runs Windows OCR once and keeps every recognized line as structured text plus its
+    /// bounding box in physical pixels of <paramref name="image"/> (frame-local coordinates).
+    /// <see cref="OcrRecognitionResult.Text"/> is normalized exactly like the legacy string API.
+    /// </summary>
+    public static async Task<OcrRecognitionResult> RecognizeBlocksAsync(BitmapSource image, string languageTag)
     {
+        ArgumentNullException.ThrowIfNull(image);
         OcrEngine engine = OcrEngine.TryCreateFromLanguage(new Windows.Globalization.Language(languageTag))
                            ?? throw new InvalidOperationException($"Windows OCR 没有可用的语言引擎：{languageTag}。请在 Windows 设置中安装该语言的 OCR 功能。");
         using var ms = new MemoryStream();
@@ -51,7 +60,26 @@ public static class OcrService
         Windows.Graphics.Imaging.BitmapDecoder decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(ras);
         using Windows.Graphics.Imaging.SoftwareBitmap bitmap = await decoder.GetSoftwareBitmapAsync(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied);
         OcrResult result = await engine.RecognizeAsync(bitmap);
-        return Normalize(result.Text ?? "");
+
+        var lines = new List<OcrRawLine>();
+        foreach (OcrLine line in result.Lines)
+        {
+            var words = new List<OcrRawWord>();
+            foreach (OcrWord word in line.Words)
+            {
+                Windows.Foundation.Rect r = word.BoundingRect;
+                if (double.IsNaN(r.X) || double.IsNaN(r.Y) || double.IsNaN(r.Width) || double.IsNaN(r.Height)) continue;
+                if (r.Width <= 0 || r.Height <= 0) continue;
+                // Outward rounding keeps every glyph pixel inside the line box.
+                int left = (int)Math.Floor(r.X);
+                int top = (int)Math.Floor(r.Y);
+                int right = (int)Math.Ceiling(r.X + r.Width);
+                int bottom = (int)Math.Ceiling(r.Y + r.Height);
+                words.Add(new OcrRawWord(word.Text ?? "", new IntRect(left, top, right - left, bottom - top)));
+            }
+            lines.Add(new OcrRawLine(line.Text ?? "", words));
+        }
+        return OcrResultBuilder.Build(lines, result.Text, image.PixelWidth, image.PixelHeight);
     }
 
     /// <summary>Collapse OCR's inserted spaces between CJK glyphs while keeping real line breaks.</summary>

@@ -18,6 +18,14 @@ public sealed class AppSettings
     public int OcrPollIntervalMs { get; set; } = 350;
     public double OcrChangeThreshold { get; set; } = 0.018;
     public double OcrFontSize { get; set; } = 26;
+    // "bubble" keeps the v0.11 below/above caption; "inplace" paints per-line
+    // translated cards over the original OCR blocks.
+    public string OcrDisplayMode { get; set; } = "bubble";
+    public string OcrFontFamily { get; set; } = "Microsoft YaHei UI";
+    public string OcrTextColor { get; set; } = "#FFF6FAFC";
+    public string OcrBackgroundColor { get; set; } = "#F21A2B36";
+    public double OcrBackgroundOpacity { get; set; } = 0.94;
+    public int OcrTextDifferenceThreshold { get; set; } = 3;
 
     public static AppSettings CreateDefault()
     {

@@ -2,9 +2,20 @@
 
 [![CI](https://github.com/looooooooose/LinguaForge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/looooooooose/LinguaForge/actions/workflows/ci.yml) · [公开仓库](https://github.com/looooooooose/LinguaForge) · [v0.11.0 Release / 便携包下载](https://github.com/looooooooose/LinguaForge/releases/tag/v0.11.0)
 
-Windows 上的 Unity 游戏汉化工作台。当前为 **v0.11.0**：已经在一份隔离的 Unity Mono 游戏副本上跑通「本机 Qwen4 模型 → 本地翻译桥 → XUnity → 游戏界面」，并在真实窗口中验证了 OCR 框选、译文浮层、窗口跟随、文字变化重识别、底边翻转和全局热键。
+Windows 上的 Unity 游戏汉化工作台。当前开发版本为 **v0.12.0**：把 v0.11 的工具页升级为“游戏优先的双工作台”——拖入游戏 exe → 自动检查 → 一键汉化并启动；OCR 增加原地逐块覆盖与即框即译。底层的 Mono 注入、真实 Qwen 翻译、浮层跟随和回滚恢复继续保留。
 
 > 仅在游戏副本上验证；没有向原始安装写入运行库，没有破解或绕过任何反作弊/DRM。游戏存档在语言试验前备份，并在试验后恢复。
+
+## v0.12 工作台升级
+
+- **游戏优先首页**：大拖放区接受 `.exe` 或游戏目录（也可浏览选择）。`GameWorkflowService.Inspect` 每次 fresh 检测引擎/架构/运行库/已有加载器，结果卡直接说明“能不能注入、下一步做什么”；非 Unity 的 Ren'Py / RPG Maker / Electron 只给识别结果与 OCR 兜底建议，不写游戏目录。
+- **一键汉化并启动**：`GameWorkflowService.InstallAsync` → `LaunchAsync`，一次点击完成运行库校验安装、记录项目、启动 exe；已有加载器必须显式确认，绝不使用过期分析结果。
+- **最近游戏库**：`games.json` 持久化名称、路径、引擎、语言对、安装/启动时间与累计游玩时长；首页卡片可再次启动、改名、恢复原状、移除。
+- **安装/卸载安全（架构审计 F-01/F-02）**：更新不再先卸载；单事务 staging/校验/反向回滚；用户改过的文件不再被旧备份覆盖；崩溃遗留 journal 会在启动或下一次安装/卸载时恢复，所有失败路径有回归测试。
+- **OCR 原地逐块覆盖**：Windows OCR 保留行文字 + 边界框；原地模式把每行译文画在原文位置，字号二分适配、换行扩卡、字体/颜色/背景透明度可配；气泡浮层仍是默认，旧流程零回归。
+- **单次 OCR（即框即译）**：自由屏幕框选一次→识别翻译→原地卡片，不启动轮询；Esc / 任意鼠标点击 / 再按 `Ctrl+Alt+Shift+O` 关闭；支持「再次 OCR」复用上次矩形。常驻仍是 `Ctrl+Alt+O`。
+- **更稳的翻译管线**：统一包装超时/网络/解析错误为提供方可读错误（桥 502 而非 500）；长生命周期 HttpClient/handler 连接复用；批量失败回退有并发/数量上限；术语掩码不再破坏结构占位符。
+- **研究文档与架构蓝图**：[架构 v0.12](docs/ARCHITECTURE-v0.12.md)、[注入对标](docs/research/injection-parity.md)、[OCR 对标](docs/research/ocr-parity.md)、[架构审计](docs/research/architecture-audit-v0.12.md)。参考工具只读研究，未复制其 GPL 代码/专有组件。
 
 ## 已落地功能
 
@@ -28,7 +39,7 @@ LinguaForge.sln
 src/LinguaForge.Core/       无 UI 核心（存储、提供方、协调器、桥、安装器、Win32）
 src/LinguaForge.App/        WPF、OCR 截屏/浮层/选择层/控制器
 src/LinguaForge.App/runtimes/README.md
-tests/LinguaForge.Tests/    xUnit（34 个）
+tests/LinguaForge.Tests/    xUnit（125 个）
 scripts/fetch-unity-runtime.ps1 + unity-runtime.lock.json
 third_party/UnityRuntime/   官方 MIT 许可文本
 Unity游戏汉化软件-可行性文档.md / 实现说明文档.md
@@ -51,7 +62,7 @@ dotnet test LinguaForge.sln -c Release --no-build --no-restore --verbosity minim
 dotnet run --project src/LinguaForge.App -c Debug -- --data-dir .\App_Data
 
 # 构建未签名的框架依赖便携包（先跑 restore/build/test/publish，再生成 artifacts\*.zip）
-powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version 0.11.0
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version 0.12.0
 ```
 
 `scripts/fetch-unity-runtime.ps1` 将运行库放入 `src/LinguaForge.App/runtimes/Unity/{Mono-x64,Mono-x86}`；该目录被 `.gitignore` 忽略，构建时复制到输出目录相应位置。四个压缩包（x64/x86 BepInEx、XUnity.AutoTranslator、ResourceRedirector）已在本机通过官方直连或 `gh-proxy.org` 镜像获取并核对官方 API摘要；网络可能抖动，脚本会重新校验缓存。
@@ -74,10 +85,10 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version 0.11
 - **真实本地模型**：Strata Qwen4 35B IQ4_XS 服务加载；切换游戏临时 locale=ja 后实际得到 `設定→设置`、`はじめから→从头开始`、`終了→结束`、`Discordに来てね！→快来Discord吧！`、`クレジット→制作人员`。初始提示词把 `ロード` 误译为「领主」，已补充游戏菜单歧义指令并用真实模型复测得到「读取 / 设置 / 从头开始 / 退出」。
 - **OCR 实际交互**：通过 UI Automation 选择 OCR 页签/窗口，Win32 鼠标拖选真实屏幕；英文测试窗口 `Hello, world! Please save your game.` 被 Windows OCR(en-US) 识别并真实 Qwen 译为「你好，世界！请保存游戏。」，显示在选区下方气泡并写入 `ocr-live` SQLite。测试窗口文字定时变化后自动重新识别翻译为「早上好！请读取你的存档。」，无重复请求旧文本。验证过窗口移动 +100/+50、最小化隐藏/恢复、底边自动翻转（目标下移后气泡在选区上方）与热键启停。
 - **日语 OCR 调优回归**：清晰日语测试窗 `こんにちは、世界！／セーブしてください。` 初次 ja-JP 识别在标点旁插空格并被模型误译「请注意安全」。已加入日文标点相邻空格归一、提示词补充 `セーブしてください` 的游戏语义；复测 OCR 文本归整为 `こんにちは、世界!セーブ、してください。`，真实 Qwen 输出「你好，世界!请存档。」。
-- **自动化**：`dotnet test -c Release` 34/34 通过；`dotnet build -c Release` 0 警告 0 错误；`fetch-unity-runtime.ps1 -CacheDirectory …` 成功从已核验官方缓存重新组装两套包。新增纯几何测试覆盖底部翻转、候选空间不足时回退、右侧水平夹取、负坐标副屏、2880×1620/150% DPI 缩放。
+- **自动化**：`dotnet test -c Release` 125/125 通过；`dotnet build -c Release` 0 警告 0 错误；`fetch-unity-runtime.ps1 -CacheDirectory …` 成功从已核验官方缓存重新组装两套包。新增测试覆盖游戏工作流/游戏库、安装回滚与崩溃恢复、OCR 行框与原地布局/Levenshtein/自捕获、提供方异常与资源复用、占位符保护等。
 - **托盘**：用 Win32 `Shell_NotifyIcon` 实测 `ShowWindow(SW_MINIMIZE)` 后主窗口不可见但进程/桥仍活着，模拟托盘 `WM_LBUTTONDBLCLK` 回调后主窗口恢复且 `/api/health` 仍为 200。
-- **发布脚本**：`scripts/build-release.ps1` 全流程通过（restore 锁模式→Release 构建→34 测试→publish→zip）；发布目录 149 文件/约67.7MB，zip 约26.4MB，包含两套 Mono runtime。实际启动发布版 `LinguaForge.exe` 成功，FileVersion0.11.0.0，`/api/health` 返回 `version: 0.11.0` 和 200。包为 **framework-dependent**，目标机需 .NET9 Desktop Runtime；无签名。
-- **GitHub Actions CI**：`.github/workflows/ci.yml` 在 `windows-latest` 上锁定还原、Release 构建并运行 34 项测试。CI 不依赖外部运行库下载；发布包由本地已验证的 `build-release.ps1` 生成并上传到 GitHub Release。
+- **发布脚本**：`scripts/build-release.ps1` 全流程通过（restore 锁模式→Release 构建→测试→publish→zip）；包含两套 Mono runtime。发布版 `LinguaForge.exe` FileVersion `0.12.0.0`、`/api/health` 返回 `version: 0.12.0` 和 200。包为 **framework-dependent**，目标机需 .NET9 Desktop Runtime；无签名。
+- **GitHub Actions CI**：`.github/workflows/ci.yml` 在 `windows-latest` 上锁定还原、Release 构建并运行 125 项测试。CI 不依赖外部运行库下载；发布包由本地已验证的 `build-release.ps1` 生成。
 
 验证截图与日志由本轮交付另附在工作区（不在 Git 仓库内；截图含本机桌面，不应提交）。
 

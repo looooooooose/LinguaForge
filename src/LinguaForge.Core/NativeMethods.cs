@@ -24,8 +24,17 @@ public static partial class NativeMethods
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+    [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint dwAffinity);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromRect(ref RECT rect, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfoW(IntPtr monitor, ref MONITORINFO info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X; public int Y; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MONITORINFO
@@ -45,6 +54,68 @@ public static partial class NativeMethods
         var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         if (!GetMonitorInfoW(monitor, ref info)) return null;
         return new RectD(info.rcWork.Left, info.rcWork.Top, info.rcWork.Right, info.rcWork.Bottom);
+    }
+
+    /// <summary>
+    /// Effective DPI scale (1.0 = 96 DPI) of the monitor nearest to a screen rectangle.
+    /// Read from the target monitor instead of the overlay window so the first frame is placed
+    /// correctly before a freshly created window has moved to that monitor.
+    /// </summary>
+    public static double DpiScaleForRect(IntRect region)
+    {
+        try
+        {
+            RECT probe = new() { Left = region.X, Top = region.Y, Right = region.X + Math.Max(1, region.Width), Bottom = region.Y + Math.Max(1, region.Height) };
+            IntPtr monitor = MonitorFromRect(ref probe, 2 /* MONITOR_DEFAULTTONEAREST */);
+            if (monitor != IntPtr.Zero && GetDpiForMonitor(monitor, 0 /* MDT_EFFECTIVE_DPI */, out uint dpiX, out _) == 0 && dpiX > 0)
+                return dpiX / 96.0;
+        }
+        catch { }
+        return 1.0;
+    }
+
+    public const uint WDA_NONE = 0x00000000;
+    public const uint WDA_MONITOR = 0x00000001;
+    public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+    public const int VK_LBUTTON = 0x01;
+    public const int VK_RBUTTON = 0x02;
+    public const int VK_MBUTTON = 0x04;
+    public const int VK_XBUTTON1 = 0x05;
+    public const int VK_XBUTTON2 = 0x06;
+    public const int VK_ESCAPE = 0x1B;
+    private const uint GA_ROOT = 2;
+
+    /// <summary>Excludes one of our own overlay windows from screen capture (Windows 10 2004+). Returns false when unsupported.</summary>
+    public static bool TryExcludeWindowFromCapture(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        try { return SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE); }
+        catch { return false; }
+    }
+
+    /// <summary>True while a mouse button is down anywhere on the desktop (used to dismiss one-shot cards).</summary>
+    public static bool IsAnyMouseButtonDown()
+    {
+        foreach (int key in new[] { VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 })
+        {
+            if ((GetAsyncKeyState(key) & 0x8000) != 0) return true;
+        }
+        return false;
+    }
+
+    public static bool IsKeyDown(int virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+
+    /// <summary>Top-level window under a screen point, or IntPtr.Zero. Best-effort ownership hint for "again OCR".</summary>
+    public static IntPtr RootWindowAt(int x, int y)
+    {
+        try
+        {
+            IntPtr hwnd = WindowFromPoint(new POINT { X = x, Y = y });
+            if (hwnd == IntPtr.Zero) return IntPtr.Zero;
+            IntPtr root = GetAncestor(hwnd, GA_ROOT);
+            return root != IntPtr.Zero ? root : hwnd;
+        }
+        catch { return IntPtr.Zero; }
     }
 
     [DllImport("user32.dll")] private static extern IntPtr GetWindowLongPtrW(IntPtr hWnd, int nIndex);
@@ -103,6 +174,7 @@ public static partial class NativeMethods
     public const uint WM_HOTKEY = 0x0312;
     public const uint MOD_ALT = 0x0001;
     public const uint MOD_CONTROL = 0x0002;
+    public const uint MOD_SHIFT = 0x0004;
     public const uint MOD_NOREPEAT = 0x4000;
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_SHOWWINDOW = 0x0040;
